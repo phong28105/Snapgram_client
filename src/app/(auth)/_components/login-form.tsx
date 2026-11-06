@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
 import FacebookLoginButton from "@/components/auth/facebook-login-button"
+import { TurnstileWidget, type TurnstileWidgetRef } from "@/components/auth/turnstile-widget"
 import { loginSchema, twoFaSchema, type LoginInput, type TwoFaInput } from "@/validation/auth.schema"
 import { useAuth } from "@/hooks/use-auth"
 import axios from "axios"
@@ -24,6 +25,8 @@ export default function LoginForm({ onSuccess }: LoginFormProps = {}) {
   const [showPassword, setShowPassword] = useState(false)
   const [requiresTwoFa, setRequiresTwoFa] = useState(false)
   const [tempToken, setTempToken] = useState<string | null>(null)
+  const [turnstileToken, setTurnstileToken] = useState<string>("")
+  const turnstileRef = useRef<TurnstileWidgetRef>(null)
 
   useEffect(() => {
     const storedTempToken = typeof window !== "undefined" ? sessionStorage.getItem("snapgram_2fa_temp_token") : null
@@ -56,7 +59,11 @@ export default function LoginForm({ onSuccess }: LoginFormProps = {}) {
 
   async function onLoginSubmit(values: LoginInput) {
     try {
-      const res = await login(values)
+      const res = await login({
+        ...values,
+        "cf-turnstile-response": turnstileToken,
+        turnstileToken,
+      })
       if (res?.requiresTwoFa && res.tempToken) {
         setTempToken(res.tempToken)
         setRequiresTwoFa(true)
@@ -64,6 +71,8 @@ export default function LoginForm({ onSuccess }: LoginFormProps = {}) {
       }
       handleLoginSuccess()
     } catch (err: unknown) {
+      turnstileRef.current?.reset()
+      setTurnstileToken("")
       if (axios.isAxiosError(err) && err.response?.status === 401) {
         // Anti-brute force / anti-enumeration message chuẩn hóa
         loginForm.setError("root", {
@@ -177,6 +186,13 @@ export default function LoginForm({ onSuccess }: LoginFormProps = {}) {
                 {loginForm.formState.errors.root.message}
               </p>
             )}
+
+            <TurnstileWidget
+              action="login"
+              onVerify={setTurnstileToken}
+              onExpire={() => setTurnstileToken("")}
+              ref={turnstileRef}
+            />
 
             <Button
               type="submit"

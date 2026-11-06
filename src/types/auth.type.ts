@@ -18,6 +18,8 @@ export interface UserMe {
 export interface LoginPayload {
   email: string
   password: string
+  "cf-turnstile-response"?: string
+  turnstileToken?: string
 }
 
 export interface FacebookLoginPayload {
@@ -31,6 +33,8 @@ export interface RegisterPayload {
   email: string
   password: string
   displayName?: string
+  "cf-turnstile-response"?: string
+  turnstileToken?: string
 }
 
 export interface TwoFaPayload {
