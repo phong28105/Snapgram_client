@@ -14,6 +14,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Copy, KeyRound, Loader2, Lock, Mail, ShieldAlert, ShieldCheck, UserX } from "lucide-react"
 import { toast } from "sonner"
 import { getErrorMessage } from "@/lib/api"
+import { resolveStorageUrl } from "@/lib/media"
 import { userService } from "@/services/user.service"
 import type {
   BlockedUserResponse,
@@ -499,7 +500,7 @@ export function AccountSettingsDialog({
                     >
                       <div className="flex items-center gap-2.5">
                         <img
-                          src={b.avatarUrl || "/profile.jpg"}
+                          src={resolveStorageUrl(b.avatarUrl)}
                           alt={b.username}
                           className="w-9 h-9 rounded-full object-cover"
                         />

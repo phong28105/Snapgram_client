@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { contentService } from "@/services/content.service"
 import { ChevronLeft, ChevronRight, X, Play, Pause } from "lucide-react"
+import { resolveStorageUrl } from "@/lib/media"
 import type { HighlightDetailResponse, StoryResponse } from "@/types/content.type"
 
 interface HighlightViewerProps {
@@ -117,7 +118,7 @@ export function HighlightViewer({ highlightId, onClose }: HighlightViewerProps) 
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-full border border-white/40 overflow-hidden">
               <img
-                src={detail?.coverMediaUrl || "/profile.jpg"}
+                src={resolveStorageUrl(detail?.coverMediaUrl)}
                 alt={detail?.name}
                 className="w-full h-full object-cover"
               />
@@ -157,7 +158,7 @@ export function HighlightViewer({ highlightId, onClose }: HighlightViewerProps) 
             <div className="animate-pulse text-white/50 text-xs">Đang tải tin nổi bật...</div>
           ) : currentStory.mediaType === "VIDEO" ? (
             <video
-              src={currentStory.mediaUrl}
+              src={resolveStorageUrl(currentStory.mediaUrl)}
               autoPlay
               muted
               playsInline
@@ -165,7 +166,7 @@ export function HighlightViewer({ highlightId, onClose }: HighlightViewerProps) 
             />
           ) : (
             <img
-              src={currentStory.mediaUrl}
+              src={resolveStorageUrl(currentStory.mediaUrl)}
               alt={detail?.name || "Tin nổi bật"}
               className="w-full h-full object-contain"
             />

@@ -14,6 +14,7 @@ import { toast } from "sonner"
 import { contentService } from "@/services/content.service"
 import { userService } from "@/services/user.service"
 import { getErrorMessage } from "@/lib/api"
+import { resolveStorageUrl } from "@/lib/media"
 import { useAuth } from "@/hooks/use-auth"
 import type { FollowResponse } from "@/types/content.type"
 import type { UserProfileResponse } from "@/types/user.type"
@@ -136,7 +137,7 @@ export function FollowListDialog({
               const profile = userMap[targetUserId]
               const username = profile?.username || `user_${targetUserId.slice(0, 8)}`
               const displayName = profile?.displayName || username
-              const avatarUrl = profile?.avatarUrl || "/profile.jpg"
+              const avatarUrl = resolveStorageUrl(profile?.avatarUrl)
 
               return (
                 <div

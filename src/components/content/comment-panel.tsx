@@ -13,6 +13,7 @@ import { MediaPicker, type PickedMedia } from "@/components/ui/media-picker"
 import { AuthorBadge } from "@/components/content/author-badge"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { getErrorMessage } from "@/lib/api"
+import { resolveStorageUrl } from "@/lib/media"
 import type { CommentMediaType, CommentResponse } from "@/types/content.type"
 
 interface CommentItem {
@@ -44,11 +45,12 @@ function mapComment(
     authorId: c.authorId,
     username: isMe
       ? currentUsername || "me"
-      : c.authorUsername || c.authorId || "snapgram_user",
-    avatar:
-      isMe && currentAvatar ? currentAvatar : c.authorAvatarUrl || "/profile.jpg",
+      : c.authorUsername || (c.authorId ? `user_${c.authorId.slice(0, 8)}` : "snapgram_user"),
+    avatar: resolveStorageUrl(
+      isMe && currentAvatar ? currentAvatar : c.authorAvatarUrl || "/profile.jpg"
+    ),
     text: c.content || "",
-    mediaUrl: c.mediaUrl,
+    mediaUrl: c.mediaUrl ? resolveStorageUrl(c.mediaUrl) : undefined,
     mediaType: c.mediaType,
     createdAt: c.createdAt || new Date().toISOString(),
     likeCount: c.likeCount ?? 0,

@@ -36,6 +36,7 @@ import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { MediaPicker, type PickedMedia } from "@/components/ui/media-picker"
 import { UploadProgressCard } from "@/components/ui/upload-progress-card"
 import { useMediaUpload } from "@/hooks/use-media-upload"
+import { resolveStorageUrl } from "@/lib/media"
 import { toast } from "sonner"
 import type { CommentMediaType, CommentResponse, PostResponse, ReportTargetType } from "@/types/content.type"
 
@@ -70,10 +71,12 @@ function mapCommentDto(
     authorId: c.authorId,
     username: isMe
       ? currentUsername || "me"
-      : c.authorUsername || c.authorId || "snapgram_user",
-    avatar: isMe && currentAvatar
-      ? currentAvatar
-      : c.authorAvatarUrl || "/profile.jpg",
+      : c.authorUsername || (c.authorId ? `user_${c.authorId.slice(0, 8)}` : "snapgram_user"),
+    avatar: resolveStorageUrl(
+      isMe && currentAvatar
+        ? currentAvatar
+        : c.authorAvatarUrl || "/profile.jpg"
+    ),
     text: c.content,
     createdAt: c.createdAt || new Date().toISOString(),
     likeCount: c.likeCount ?? 0,
@@ -82,7 +85,7 @@ function mapCommentDto(
     replyCount: c.replyCount,
     authorVerified: Boolean(c.authorVerified),
     authorVerifiedUntil: c.authorVerifiedUntil,
-    mediaUrl: c.mediaUrl,
+    mediaUrl: c.mediaUrl ? resolveStorageUrl(c.mediaUrl) : undefined,
     mediaType: c.mediaType,
     isReal: true,
   }
@@ -410,11 +413,12 @@ export default function PostPage({
   const authorUsername =
     postData?.authorId && user?.id === postData.authorId
       ? user.username
-      : postData?.authorUsername || postData?.authorId || "snapgram_official"
-  const authorAvatar =
+      : postData?.authorUsername || (postData?.authorId ? `user_${postData.authorId.slice(0, 8)}` : "snapgram_official")
+  const authorAvatar = resolveStorageUrl(
     postData?.authorId && user?.id === postData.authorId && user.avatarUrl
       ? user.avatarUrl
       : postData?.authorAvatarUrl || "/profile.jpg"
+  )
   const authorVerified =
     postData?.authorId && user?.id === postData.authorId
       ? Boolean(user.verified)

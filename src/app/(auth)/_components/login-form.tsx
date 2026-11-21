@@ -196,7 +196,7 @@ export default function LoginForm({ onSuccess }: LoginFormProps = {}) {
 
             <Button
               type="submit"
-              disabled={loginForm.formState.isSubmitting}
+              disabled={loginForm.formState.isSubmitting || !turnstileToken}
               className="h-12 w-full rounded-xl font-semibold text-sm text-white bg-gradient-to-r from-purple-500 via-pink-500 to-orange-400 hover:opacity-90 active:opacity-80 transition-opacity"
             >
               {loginForm.formState.isSubmitting ? (

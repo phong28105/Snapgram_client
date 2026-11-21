@@ -18,6 +18,7 @@ import { contentService } from "@/services/content.service"
 import { notificationService } from "@/services/notification.service"
 import { userService } from "@/services/user.service"
 import { getErrorMessage } from "@/lib/api"
+import { resolveStorageUrl } from "@/lib/media"
 import { TimeAgo } from "@/components/ui/time-ago"
 import type { FollowResponse } from "@/types/content.type"
 import type { NotificationResponse } from "@/types/notification.type"
@@ -240,7 +241,7 @@ export function NotificationsSheet({ children }: NotificationsSheetProps) {
                 {pendingRequests.map((req) => {
                   const followerProfile = userProfileMap[req.followerId]
                   const username = followerProfile?.username || req.followerId
-                  const avatar = followerProfile?.avatarUrl || "/profile.jpg"
+                  const avatar = resolveStorageUrl(followerProfile?.avatarUrl)
 
                   return (
                     <div
@@ -319,7 +320,7 @@ export function NotificationsSheet({ children }: NotificationsSheetProps) {
           {notifications.map((item) => {
             const actorProfile = item.actorId ? userProfileMap[item.actorId] : null
             const username = actorProfile?.username || item.actorId || "Snapgram"
-            const avatar = actorProfile?.avatarUrl || "/profile.jpg"
+            const avatar = resolveStorageUrl(actorProfile?.avatarUrl)
             const message = parseNotificationMessage(item)
             const targetPostId =
               item.targetType === "POST" || item.targetType === "COMMENT"

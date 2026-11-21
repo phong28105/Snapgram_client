@@ -47,7 +47,7 @@ import { chatService } from "@/services/chat.service"
 import { getErrorMessage } from "@/lib/api"
 import type { NoteResponse, UserProfileResponse } from "@/types/user.type"
 import type { HighlightResponse } from "@/types/content.type"
-import { isVideoMedia, safePoster } from "@/lib/media"
+import { isVideoMedia, resolveStorageUrl, safePoster } from "@/lib/media"
 
 interface PublicPostItem {
   id: string
@@ -147,12 +147,17 @@ export default function PublicUserProfilePage({
             setUserPosts(
               items.map((p) => {
                 const firstMedia = p.mediaItems?.[0]
-                const media = firstMedia?.mediaUrl || p.mediaUrl || ""
+                const rawMedia = firstMedia?.mediaUrl || p.mediaUrl || ""
+                const media = resolveStorageUrl(rawMedia, "/profile.jpg")
                 const isVideo =
-                  isVideoMedia(media, firstMedia?.mediaType) ||
+                  isVideoMedia(rawMedia, firstMedia?.mediaType) ||
                   p.contentType === "REEL" ||
                   p.contentType === "VIDEO"
-                const poster = safePoster(firstMedia?.thumbnailUrl, media)
+                const rawThumb = firstMedia?.thumbnailUrl
+                const poster = safePoster(
+                  rawThumb ? resolveStorageUrl(rawThumb) : undefined,
+                  media
+                )
 
                 return {
                   id: p.id,
@@ -462,7 +467,7 @@ export default function PublicUserProfilePage({
                   title="Xem ảnh đại diện"
                 >
                   <img
-                    src={profile?.avatarUrl || "/profile.jpg"}
+                    src={resolveStorageUrl(profile?.avatarUrl)}
                     alt={profile?.username}
                     className="w-24 h-24 sm:w-36 sm:h-36 rounded-full object-cover bg-background p-1 select-none"
                   />
@@ -666,7 +671,7 @@ export default function PublicUserProfilePage({
                   >
                     <div className="p-0.5 rounded-full border border-border group-hover:border-primary/50 transition">
                       <img
-                        src={item.coverMediaUrl || "/profile.jpg"}
+                        src={resolveStorageUrl(item.coverMediaUrl)}
                         alt={item.name}
                         className="w-16 h-16 rounded-full object-cover p-0.5 select-none"
                       />
@@ -773,7 +778,7 @@ export default function PublicUserProfilePage({
       <AvatarActionsDialog
         open={isAvatarOpen}
         onOpenChange={setIsAvatarOpen}
-        avatarUrl={profile?.avatarUrl || "/profile.jpg"}
+        avatarUrl={resolveStorageUrl(profile?.avatarUrl)}
         username={profile?.username || usernameParam}
         canEdit={isOwnProfile}
         onUpdated={(updated) => {

@@ -10,6 +10,7 @@ import {
 import { Eye, Loader2, Trash2, Upload, ArrowLeft } from "lucide-react"
 import { toast } from "sonner"
 import { getErrorMessage } from "@/lib/api"
+import { resolveStorageUrl } from "@/lib/media"
 import { mediaService } from "@/services/media.service"
 import { userService } from "@/services/user.service"
 import type { UserProfileResponse } from "@/types/user.type"
@@ -105,7 +106,7 @@ export function AvatarActionsDialog({
             )}
 
             <img
-              src={avatarUrl || "/profile.jpg"}
+              src={resolveStorageUrl(avatarUrl)}
               alt={username}
               className="w-72 h-72 sm:w-96 sm:h-96 rounded-full object-cover border-2 border-white/20 shadow-2xl select-none"
             />
@@ -118,7 +119,7 @@ export function AvatarActionsDialog({
             <div className="p-6 flex flex-col items-center gap-3">
               <div className="relative w-20 h-20 rounded-full overflow-hidden border border-border">
                 <img
-                  src={avatarUrl || "/profile.jpg"}
+                  src={resolveStorageUrl(avatarUrl)}
                   alt={username}
                   className="w-full h-full object-cover"
                 />

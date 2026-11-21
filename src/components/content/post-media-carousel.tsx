@@ -2,7 +2,7 @@
 
 import React, { useRef, useState } from "react"
 import Link from "next/link"
-import { safePoster } from "@/lib/media"
+import { resolveStorageUrl, safePoster } from "@/lib/media"
 import {
   ChevronLeft,
   ChevronRight,
@@ -102,12 +102,18 @@ export function PostMediaCarousel({
   }
 
   const renderMedia = () => {
+    const mediaSrc = resolveStorageUrl(currentMedia.mediaUrl)
+    const posterSrc = safePoster(
+      currentMedia.thumbnailUrl ? resolveStorageUrl(currentMedia.thumbnailUrl) : undefined,
+      mediaSrc
+    )
+
     if (isVideo) {
       return (
         <video
           key={currentMedia.mediaUrl}
-          src={currentMedia.mediaUrl}
-          poster={safePoster(currentMedia.thumbnailUrl, currentMedia.mediaUrl)}
+          src={mediaSrc}
+          poster={posterSrc}
           autoPlay
           loop
           muted={isMuted}
@@ -128,7 +134,7 @@ export function PostMediaCarousel({
           <div className="absolute inset-0 bg-muted/60 animate-pulse pointer-events-none" />
         )}
         <img
-          src={currentMedia.mediaUrl}
+          src={mediaSrc}
           alt={`${alt} (${currentIndex + 1})`}
           loading="lazy"
           onLoad={() =>

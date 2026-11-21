@@ -1,37 +1,48 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+# Dependencies (stage deps đã cài sẵn, tránh ghi đè bằng bản local)
+node_modules
 
-# dependencies
-/node_modules
-/.pnp
-.pnp.js
-.yarn/install-state.gz
+# Build output (sẽ được tạo lại trong stage builder)
+.next
+out
 
-# testing
-/coverage
+# Git
+.git
+.gitignore
 
-# next.js
-/.next/
-/out/
+# Môi trường & bí mật
+.env
+.env.*
+!.env.example
 
-# production
-/build
+# Docker
+Dockerfile*
+docker-compose*.yml
+.dockerignore
 
-# misc
+# IDE / OS
+.vscode
+.openidea
+.idea
 .DS_Store
-*.pem
 
-# debug
+# Log
+*.log
 npm-debug.log*
 yarn-debug.log*
-yarn-error.log*
+pnpm-debug.log*
 
-# local env files
-.env
-.env*.local
+# Test, coverage, tài liệu
+coverage
+.nyc_output
+README.md
+docs
 
-# vercel
+# CI/CD
+.github
+.gitlab-ci.yml
+
+# Khác
 .vercel
-
-# typescript
+.turbo
 *.tsbuildinfo
 next-env.d.ts

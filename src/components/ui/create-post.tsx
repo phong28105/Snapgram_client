@@ -28,7 +28,7 @@ import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { mediaService } from "@/services/media.service"
 import { contentService } from "@/services/content.service"
 import { getErrorMessage } from "@/lib/api"
-import { isVideoMedia } from "@/lib/media"
+import { isVideoMedia, resolveStorageUrl } from "@/lib/media"
 import { extractVideoKeyframe } from "@/utils/video-frame"
 import type { CaptionTone, AiCaptionResponse } from "@/types/media.type"
 import type { ContentVisibility, PostContentType, PostMediaRequest } from "@/types/content.type"
@@ -522,7 +522,7 @@ const CreatePost: React.FC<CreatePostProps> = ({ children }) => {
             <div className="w-full md:w-[320px] lg:w-[360px] border-t md:border-t-0 md:border-l border-border/70 flex flex-col bg-card overflow-y-auto">
               <div className="p-3.5 border-b border-border/40 flex items-center gap-3">
                 <img
-                  src={user?.avatarUrl || "/profile.jpg"}
+                  src={resolveStorageUrl(user?.avatarUrl)}
                   alt={user?.username || "profile"}
                   className="w-8 h-8 rounded-full object-cover"
                 />

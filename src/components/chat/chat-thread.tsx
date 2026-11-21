@@ -12,6 +12,7 @@ import { UploadProgressCard } from "@/components/ui/upload-progress-card"
 import { MediaPicker, type PickedMedia } from "@/components/ui/media-picker"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { getErrorMessage } from "@/lib/api"
+import { resolveStorageUrl } from "@/lib/media"
 import { formatClock } from "@/lib/time"
 import type { ChatConversation, ChatMessage } from "@/types/chat.type"
 
@@ -91,7 +92,7 @@ export function ChatThread({ conversationId, onBack, backAlwaysVisible = false }
 
   const partner = conversation?.partner
   const partnerName = partner?.username || partner?.displayName || "Trò chuyện"
-  const partnerAvatar = partner?.avatarUrl || "/profile.jpg"
+  const partnerAvatar = resolveStorageUrl(partner?.avatarUrl)
 
   /** Đánh dấu đang mở hội thoại này để provider không tăng badge. */
   useEffect(() => {
@@ -530,13 +531,13 @@ export function ChatThread({ conversationId, onBack, backAlwaysVisible = false }
                       /* Ảnh / GIF: hiển thị ảnh, kèm chú thích nếu có */
                       <div className="space-y-1">
                         <a
-                          href={message.mediaUrl}
+                          href={resolveStorageUrl(message.mediaUrl)}
                           target="_blank"
                           rel="noreferrer"
                           className="block"
                         >
                           <img
-                            src={message.mediaUrl}
+                            src={resolveStorageUrl(message.mediaUrl)}
                             alt="media"
                             loading="lazy"
                             className={`max-w-[230px] max-h-[300px] rounded-xl object-cover border border-border ${

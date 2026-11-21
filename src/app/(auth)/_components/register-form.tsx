@@ -137,7 +137,7 @@ export default function RegisterForm() {
 
           <Button
             type="submit"
-            disabled={form.formState.isSubmitting}
+            disabled={form.formState.isSubmitting || !turnstileToken}
             className="h-12 w-full rounded-xl font-semibold text-sm text-white bg-gradient-to-r from-purple-500 via-pink-500 to-orange-400 hover:opacity-90 active:opacity-80 transition-opacity"
           >
             {form.formState.isSubmitting ? (

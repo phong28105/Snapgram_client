@@ -19,7 +19,7 @@ import { useLoginModal } from "@/components/providers/login-modal-provider"
 import { contentService } from "@/services/content.service"
 import { CommentPanel } from "@/components/content/comment-panel"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
-import { safePoster } from "@/lib/media"
+import { resolveStorageUrl, safePoster } from "@/lib/media"
 import { toast } from "sonner"
 import type { PostResponse } from "@/types/content.type"
 
@@ -183,17 +183,21 @@ export default function ReelPage({
   const authorName =
     postData?.authorId && user?.id === postData.authorId
       ? user.username
-      : postData?.authorUsername || postData?.authorId || "street_vibes"
-  const authorAvatar =
+      : postData?.authorUsername || (postData?.authorId ? `user_${postData.authorId.slice(0, 8)}` : "street_vibes")
+  const authorAvatar = resolveStorageUrl(
     postData?.authorId && user?.id === postData.authorId && user.avatarUrl
       ? user.avatarUrl
       : postData?.authorAvatarUrl || "/profile.jpg"
-  const mediaUrl =
+  )
+  const mediaUrl = resolveStorageUrl(
     postData?.mediaItems?.[0]?.mediaUrl ||
     postData?.mediaUrl ||
+    "/auth-image-1.webp",
     "/auth-image-1.webp"
+  )
+  const rawThumb = postData?.mediaItems?.[0]?.thumbnailUrl
   const mediaPoster = safePoster(
-    postData?.mediaItems?.[0]?.thumbnailUrl,
+    rawThumb ? resolveStorageUrl(rawThumb) : undefined,
     mediaUrl
   )
 

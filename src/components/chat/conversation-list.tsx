@@ -9,6 +9,7 @@ import { chatService } from "@/services/chat.service"
 import { contentService } from "@/services/content.service"
 import { userService } from "@/services/user.service"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
+import { resolveStorageUrl } from "@/lib/media"
 import { formatRelativeTime } from "@/lib/time"
 import type { ChatConversation } from "@/types/chat.type"
 import type { UserProfileResponse } from "@/types/user.type"
@@ -244,7 +245,7 @@ export function ConversationList({ activeId, onSelect }: ConversationListProps) 
                   className="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-accent transition text-left"
                 >
                   <img
-                    src={result.avatarUrl || "/profile.jpg"}
+                    src={resolveStorageUrl(result.avatarUrl)}
                     alt={result.username}
                     className="w-9 h-9 rounded-full object-cover border border-border"
                   />
@@ -302,7 +303,7 @@ export function ConversationList({ activeId, onSelect }: ConversationListProps) 
                 conversation.partner?.username ||
                 conversation.name ||
                 "Hội thoại"
-              const avatar = conversation.partner?.avatarUrl || conversation.avatarUrl || "/profile.jpg"
+              const avatar = resolveStorageUrl(conversation.partner?.avatarUrl || conversation.avatarUrl)
               const isActive = conversation.id === activeId
               return (
                 <button

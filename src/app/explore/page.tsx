@@ -21,7 +21,7 @@ import Navbot from "@/app/(home)/_components/navbot"
 import Navbar from "@/app/(home)/_components/navbar"
 import { userService } from "@/services/user.service"
 import { contentService } from "@/services/content.service"
-import { isVideoMedia, safePoster } from "@/lib/media"
+import { isVideoMedia, resolveStorageUrl, safePoster } from "@/lib/media"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
 import type { UserProfileResponse } from "@/types/user.type"
 import type { HashtagResponse, PostResponse } from "@/types/content.type"
@@ -53,20 +53,25 @@ const RECENT_SEARCH_STORAGE_KEY = "snapgram_recent_searches"
 function mapPostToTile(p: PostResponse, idx: number): ExploreTile {
   const firstMedia = p.mediaItems?.[0]
   const rawMediaUrl = firstMedia?.mediaUrl || p.mediaUrl || ""
+  const mediaUrl = resolveStorageUrl(rawMediaUrl)
   const isVideoItem =
     isVideoMedia(rawMediaUrl, firstMedia?.mediaType) ||
     p.contentType === "REEL" ||
     p.contentType === "VIDEO"
 
   // thumbnailUrl có thể bị gán nhầm thành chính URL file video -> bỏ qua
-  const poster = safePoster(firstMedia?.thumbnailUrl, rawMediaUrl)
+  const rawThumb = firstMedia?.thumbnailUrl
+  const poster = safePoster(
+    rawThumb ? resolveStorageUrl(rawThumb) : undefined,
+    mediaUrl
+  )
 
   const isReel = p.contentType === "REEL"
   const isCarousel = p.contentType === "CAROUSEL" || (Boolean(p.mediaItems) && (p.mediaItems?.length ?? 0) > 1)
   return {
     id: p.id,
-    image: isVideoItem ? poster ?? "" : poster || rawMediaUrl,
-    videoUrl: isVideoItem ? rawMediaUrl : undefined,
+    image: isVideoItem ? poster ?? "" : poster || mediaUrl,
+    videoUrl: isVideoItem ? mediaUrl : undefined,
     likes: p.likeCount ?? 0,
     comments: p.commentCount ?? 0,
     category: "Dành cho bạn",
@@ -373,7 +378,7 @@ function ExploreContent() {
                           className="w-full flex items-center gap-3.5 px-4 py-3 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800/90 transition"
                         >
                           <img
-                            src={u.avatarUrl || "/profile.jpg"}
+                            src={resolveStorageUrl(u.avatarUrl)}
                             alt={u.username}
                             className="w-10 h-10 rounded-full object-cover bg-muted border border-border shrink-0"
                           />
@@ -423,7 +428,7 @@ function ExploreContent() {
                     >
                       <div className="flex items-center gap-3.5 min-w-0">
                         <img
-                          src={u.avatarUrl || "/profile.jpg"}
+                          src={resolveStorageUrl(u.avatarUrl)}
                           alt={u.username}
                           className="w-10 h-10 rounded-full object-cover bg-muted border border-border shrink-0"
                         />

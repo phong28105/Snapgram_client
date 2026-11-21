@@ -29,6 +29,7 @@ import { userService } from "@/services/user.service"
 import { mediaService } from "@/services/media.service"
 import { chatService } from "@/services/chat.service"
 import { getErrorMessage } from "@/lib/api"
+import { resolveStorageUrl } from "@/lib/media"
 import { toast } from "sonner"
 import type { ContentVisibility, StoryViewerResponse } from "@/types/content.type"
 import type { UserProfileResponse } from "@/types/user.type"
@@ -133,12 +134,13 @@ export default function Stories() {
           username:
             s.authorId === user?.id
               ? user?.username || "Tin của bạn"
-              : s.authorUsername || s.authorId || "Người dùng",
-          avatar:
+              : s.authorUsername || (s.authorId ? `user_${s.authorId.slice(0, 8)}` : "Người dùng"),
+          avatar: resolveStorageUrl(
             s.authorId === user?.id && user?.avatarUrl
               ? user.avatarUrl
-              : s.authorAvatarUrl || "/profile.jpg",
-          media: s.mediaUrl || "/auth-image-1.webp",
+              : s.authorAvatarUrl || "/profile.jpg"
+          ),
+          media: resolveStorageUrl(s.mediaUrl, "/auth-image-1.webp"),
           mediaId: s.mediaId,
           mediaType: s.mediaType,
           caption: s.caption,
@@ -286,8 +288,8 @@ export default function Stories() {
         id: created.id,
         authorId: created.authorId || user?.id,
         username: user?.username || "Tin của bạn",
-        avatar: user?.avatarUrl || "/profile.jpg",
-        media: created.mediaUrl || mediaRes.url || storyPreview,
+        avatar: resolveStorageUrl(user?.avatarUrl),
+        media: resolveStorageUrl(created.mediaUrl || mediaRes.url || storyPreview, "/auth-image-1.webp"),
         mediaId: created.mediaId || mediaRes.id,
         mediaType: created.mediaType,
         caption: created.caption,
@@ -433,7 +435,7 @@ export default function Stories() {
         >
           <div className="relative p-[2px] rounded-full border border-dashed border-border group-hover:border-primary transition">
             <img
-              src={user?.avatarUrl || "/profile.jpg"}
+              src={resolveStorageUrl(user?.avatarUrl)}
               alt="Tin của bạn"
               className="w-14 h-14 object-cover rounded-full bg-background p-0.5"
             />
