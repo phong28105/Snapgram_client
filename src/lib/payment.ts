@@ -15,22 +15,25 @@ const providerNames: Record<PaymentProvider, string> = {
   PAYPAL: "PayPal",
 }
 
-export function formatPaymentProvider(provider?: PaymentProvider, testMode?: boolean): string {
-  const name = provider ? providerNames[provider] : ""
-  return testMode ? (name ? `${name} Sandbox` : "Sandbox") : name
+export function formatPaymentProvider(provider?: PaymentProvider, _testMode?: boolean): string {
+  return provider ? providerNames[provider] : ""
 }
 
-export function isPaypalSandboxUrl(value: string): boolean {
+export function isPaypalApprovalUrl(value: string, testMode: boolean): boolean {
   try {
     const url = new URL(value)
-    return (
-      url.protocol === "https:" &&
-      !url.username &&
-      !url.password &&
-      !url.port &&
-      (url.hostname === "www.sandbox.paypal.com" || url.hostname === "sandbox.paypal.com")
-    )
+    if (url.protocol !== "https:" || url.username || url.password || url.port) {
+      return false
+    }
+    if (testMode) {
+      return url.hostname === "www.sandbox.paypal.com" || url.hostname === "sandbox.paypal.com"
+    }
+    return url.hostname === "www.paypal.com" || url.hostname === "paypal.com"
   } catch {
     return false
   }
+}
+
+export function isPaypalSandboxUrl(value: string): boolean {
+  return isPaypalApprovalUrl(value, true)
 }
