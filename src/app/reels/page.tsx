@@ -25,6 +25,12 @@ import { CommentPanel } from "@/components/content/comment-panel"
 import { TaggedText } from "@/components/content/tagged-text"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { resolveStorageUrl, safePoster } from "@/lib/media"
+import {
+  dispatchFollowUpdated,
+  formatFollowLabel,
+  normalizeFollowStatus,
+  type FollowRelationState,
+} from "@/lib/follow"
 import { toast } from "sonner"
 import type { PostResponse } from "@/types/content.type"
 
@@ -106,7 +112,7 @@ export default function ReelsPage() {
   const [isLikedMap, setIsLikedMap] = useState<Record<string, boolean>>({})
   const [likesCountMap, setLikesCountMap] = useState<Record<string, number>>({})
   const [isBookmarkedMap, setIsBookmarkedMap] = useState<Record<string, boolean>>({})
-  const [followMap, setFollowMap] = useState<Record<string, boolean>>({})
+  const [followMap, setFollowMap] = useState<Record<string, FollowRelationState>>({})
   const [pendingFollow, setPendingFollow] = useState<Record<string, boolean>>({})
   const [commentsCountMap, setCommentsCountMap] = useState<Record<string, number>>({})
   const [showComments, setShowComments] = useState(false)
@@ -139,17 +145,15 @@ export default function ReelsPage() {
           new Set(mapped.map((r) => r.authorId).filter(Boolean))
         ) as string[]
         if (isAuthenticated && authorIds.length > 0) {
-          const entries = await Promise.all(
-            authorIds.map(async (authorId) => {
-              try {
-                const st = await contentService.getFollowStatus(authorId)
-                return [authorId, Boolean(st.following)] as const
-              } catch {
-                return [authorId, false] as const
-              }
-            })
-          )
-          setFollowMap((prev) => ({ ...prev, ...Object.fromEntries(entries) }))
+          try {
+            const statuses = await contentService.getFollowStatuses(authorIds)
+            const entries = authorIds.map(
+              (authorId) => [authorId, normalizeFollowStatus(statuses[authorId])] as const
+            )
+            setFollowMap((prev) => ({ ...prev, ...Object.fromEntries(entries) }))
+          } catch {
+            // Ignore
+          }
         }
       } else {
         setReels([])
@@ -202,17 +206,15 @@ export default function ReelsPage() {
           ) as string[]
           const missing = authorIds.filter((id) => !(id in followMap))
           if (missing.length > 0) {
-            const entries = await Promise.all(
-              missing.map(async (authorId) => {
-                try {
-                  const st = await contentService.getFollowStatus(authorId)
-                  return [authorId, Boolean(st.following)] as const
-                } catch {
-                  return [authorId, false] as const
-                }
-              })
-            )
-            setFollowMap((prev) => ({ ...prev, ...Object.fromEntries(entries) }))
+            try {
+              const statuses = await contentService.getFollowStatuses(missing)
+              const entries = missing.map(
+                (authorId) => [authorId, normalizeFollowStatus(statuses[authorId])] as const
+              )
+              setFollowMap((prev) => ({ ...prev, ...Object.fromEntries(entries) }))
+            } catch {
+              // Ignore
+            }
           }
         }
       }
@@ -317,21 +319,37 @@ export default function ReelsPage() {
     }
     if (pendingFollow[authorId]) return
 
-    const wasFollowing = followMap[authorId] || false
-    const next = !wasFollowing
-    setFollowMap((prev) => ({ ...prev, [authorId]: next }))
+    const prevStatus: FollowRelationState = followMap[authorId] ?? "NONE"
+    const isNone = prevStatus === "NONE"
+    setFollowMap((prev) => ({ ...prev, [authorId]: isNone ? "FOLLOWING" : "NONE" }))
     setPendingFollow((prev) => ({ ...prev, [authorId]: true }))
 
     try {
-      if (next) {
-        await contentService.followUser(authorId)
+      if (isNone) {
+        const res = await contentService.followUser(authorId)
+        const nextStatus: FollowRelationState =
+          res.status === "PENDING" ? "PENDING" : "FOLLOWING"
+        setFollowMap((prev) => ({ ...prev, [authorId]: nextStatus }))
+        dispatchFollowUpdated({
+          userId: authorId,
+          status: nextStatus,
+          prevStatus,
+          source: "reels-page",
+        })
       } else {
         await contentService.unfollowUser(authorId)
+        setFollowMap((prev) => ({ ...prev, [authorId]: "NONE" }))
+        dispatchFollowUpdated({
+          userId: authorId,
+          status: "NONE",
+          prevStatus,
+          source: "reels-page",
+        })
       }
     } catch {
-      setFollowMap((prev) => ({ ...prev, [authorId]: wasFollowing }))
+      setFollowMap((prev) => ({ ...prev, [authorId]: prevStatus }))
       toast.error(
-        next ? "Không thể theo dõi người dùng này." : "Không thể bỏ theo dõi."
+        isNone ? "Không thể theo dõi người dùng này." : "Không thể bỏ theo dõi."
       )
     } finally {
       setPendingFollow((prev) => ({ ...prev, [authorId]: false }))
@@ -495,9 +513,8 @@ export default function ReelsPage() {
   const commentsCount =
     commentsCountMap[currentReel.id] ?? currentReel.commentsCount
   const isOwnReel = Boolean(user?.id && currentReel.authorId === user.id)
-  const isFollowingAuthor = Boolean(
-    currentReel.authorId && followMap[currentReel.authorId]
-  )
+  const authorFollowStatus: FollowRelationState =
+    (currentReel.authorId && followMap[currentReel.authorId]) || "NONE"
   const isFollowPending = Boolean(
     currentReel.authorId && pendingFollow[currentReel.authorId]
   )
@@ -654,12 +671,12 @@ export default function ReelsPage() {
                       onClick={() => handleToggleFollow(currentReel.authorId)}
                       disabled={isFollowPending}
                       className={`text-xs font-semibold px-3 py-1 rounded-md border transition backdrop-blur-sm disabled:opacity-60 ${
-                        isFollowingAuthor
+                        authorFollowStatus !== "NONE"
                           ? "border-white/40 bg-white/15 text-white hover:bg-white/25"
                           : "border-white/40 text-white hover:bg-white/20"
                       }`}
                     >
-                      {isFollowingAuthor ? "Đang theo dõi" : "Theo dõi"}
+                      {formatFollowLabel(authorFollowStatus)}
                     </button>
                   )}
                 </div>

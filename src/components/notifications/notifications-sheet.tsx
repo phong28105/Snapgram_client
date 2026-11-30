@@ -20,6 +20,12 @@ import { notificationService } from "@/services/notification.service"
 import { userService } from "@/services/user.service"
 import { getErrorMessage } from "@/lib/api"
 import { resolveStorageUrl } from "@/lib/media"
+import {
+  dispatchFollowUpdated,
+  formatFollowLabel,
+  normalizeFollowStatus,
+  type FollowRelationState,
+} from "@/lib/follow"
 import { TimeAgo } from "@/components/ui/time-ago"
 import type { FollowResponse } from "@/types/content.type"
 import type { NotificationResponse } from "@/types/notification.type"
@@ -75,7 +81,7 @@ export function NotificationsSheet({ children }: NotificationsSheetProps) {
   const [userProfileMap, setUserProfileMap] = useState<Record<string, UserProfileResponse>>({})
   const [isLoading, setIsLoading] = useState(false)
   const [pendingRequests, setPendingRequests] = useState<FollowResponse[]>([])
-  const [followedMap, setFollowedMap] = useState<Record<string, boolean>>({})
+  const [followedMap, setFollowedMap] = useState<Record<string, FollowRelationState>>({})
 
   const loadNotificationsData = useCallback(async () => {
     if (!isAuthenticated) return
@@ -128,19 +134,10 @@ export function NotificationsSheet({ children }: NotificationsSheetProps) {
 
       if (followActorIds.length > 0) {
         try {
-          const statuses = await Promise.all(
-            followActorIds.map(async (id) => {
-              try {
-                const res = await contentService.getFollowStatus(id)
-                return { id, following: Boolean(res.following) }
-              } catch {
-                return { id, following: false }
-              }
-            })
-          )
-          const fMap: Record<string, boolean> = {}
-          statuses.forEach((s) => {
-            fMap[s.id] = s.following
+          const statuses = await contentService.getFollowStatuses(followActorIds)
+          const fMap: Record<string, FollowRelationState> = {}
+          followActorIds.forEach((id) => {
+            fMap[id] = normalizeFollowStatus(statuses[id])
           })
           setFollowedMap((prev) => ({ ...prev, ...fMap }))
         } catch {
@@ -392,37 +389,69 @@ export function NotificationsSheet({ children }: NotificationsSheetProps) {
                   </div>
                 </div>
 
-                {item.type === "FOLLOW" && item.actorId && item.actorId !== user?.id ? (
+                {item.type === "FOLLOW" && item.targetType !== "FOLLOW_REQUEST" && item.actorId && item.actorId !== user?.id ? (
                   <Button
                     type="button"
                     size="sm"
-                    variant={followedMap[item.actorId] ? "secondary" : "default"}
+                    variant={(followedMap[item.actorId] ?? "NONE") !== "NONE" ? "secondary" : "default"}
                     onClick={async () => {
-                      const isCurrentlyFollowed = Boolean(followedMap[item.actorId!])
-                      const next = !isCurrentlyFollowed
-                      setFollowedMap((prev) => ({ ...prev, [item.actorId!]: next }))
+                      const prevStatus: FollowRelationState = followedMap[item.actorId!] ?? "NONE"
+                      const isNone = prevStatus === "NONE"
+                      setFollowedMap((prev) => ({ ...prev, [item.actorId!]: isNone ? "FOLLOWING" : "NONE" }))
                       try {
-                        if (next) {
-                          await contentService.followUser(item.actorId!)
-                          toast.success(`Đã theo dõi @${username}`)
+                        if (isNone) {
+                          const res = await contentService.followUser(item.actorId!)
+                          const nextStatus: FollowRelationState =
+                            res.status === "PENDING" ? "PENDING" : "FOLLOWING"
+                          setFollowedMap((prev) => ({ ...prev, [item.actorId!]: nextStatus }))
+                          if (nextStatus === "PENDING") {
+                            toast.info(`Đã gửi yêu cầu theo dõi @${username}`)
+                          } else {
+                            toast.success(`Đã theo dõi @${username}`)
+                          }
+                          dispatchFollowUpdated({
+                            userId: item.actorId!,
+                            username,
+                            status: nextStatus,
+                            prevStatus,
+                            source: "notifications",
+                          })
                         } else {
                           await contentService.unfollowUser(item.actorId!)
-                          toast.success(`Đã hủy theo dõi @${username}`)
+                          setFollowedMap((prev) => ({ ...prev, [item.actorId!]: "NONE" }))
+                          if (prevStatus === "PENDING") {
+                            toast.info(`Đã hủy yêu cầu theo dõi @${username}`)
+                          } else {
+                            toast.success(`Đã hủy theo dõi @${username}`)
+                          }
+                          dispatchFollowUpdated({
+                            userId: item.actorId!,
+                            username,
+                            status: "NONE",
+                            prevStatus,
+                            source: "notifications",
+                          })
                         }
                       } catch (err: any) {
                         const status = err?.response?.status
                         const msg = err?.response?.data?.message || ""
-                        if (next && (status === 409 || msg.includes("Already following"))) {
-                          setFollowedMap((prev) => ({ ...prev, [item.actorId!]: true }))
+                        if (isNone && (status === 409 || msg.includes("Already following"))) {
+                          try {
+                            const actual = await contentService.getFollowStatus(item.actorId!)
+                            const synced = normalizeFollowStatus(actual)
+                            setFollowedMap((prev) => ({ ...prev, [item.actorId!]: synced }))
+                          } catch {
+                            setFollowedMap((prev) => ({ ...prev, [item.actorId!]: prevStatus }))
+                          }
                         } else {
-                          setFollowedMap((prev) => ({ ...prev, [item.actorId!]: isCurrentlyFollowed }))
+                          setFollowedMap((prev) => ({ ...prev, [item.actorId!]: prevStatus }))
                           toast.error(getErrorMessage(err, "Thao tác thất bại."))
                         }
                       }
                     }}
                     className="h-7 text-xs px-2.5 shrink-0"
                   >
-                    {followedMap[item.actorId] ? "Đang theo dõi" : "Theo dõi lại"}
+                    {formatFollowLabel(followedMap[item.actorId] ?? "NONE", "Theo dõi lại")}
                   </Button>
                 ) : targetPostId ? (
                   <Link

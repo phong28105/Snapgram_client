@@ -10,6 +10,13 @@ import { userService } from "@/services/user.service"
 import { feedService } from "@/services/feed.service"
 import { contentService } from "@/services/content.service"
 import { resolveStorageUrl } from "@/lib/media"
+import {
+  dispatchFollowUpdated,
+  formatFollowLabel,
+  normalizeFollowStatus,
+  type FollowRelationState,
+  type FollowUpdatedEventDetail,
+} from "@/lib/follow"
 import type { UserProfileResponse } from "@/types/user.type"
 
 const Sideright = () => {
@@ -17,7 +24,7 @@ const Sideright = () => {
   const { openLoginModal } = useLoginModal()
 
   const [suggestions, setSuggestions] = useState<UserProfileResponse[]>([])
-  const [followedMap, setFollowedMap] = useState<Record<string, boolean>>({})
+  const [followedMap, setFollowedMap] = useState<Record<string, FollowRelationState>>({})
 
   useEffect(() => {
     let active = true
@@ -77,12 +84,24 @@ const Sideright = () => {
         const list = filtered.slice(0, 5)
         setSuggestions(list)
 
-        const nextMap: Record<string, boolean> = {}
-        list.forEach((s) => {
-          if (s.id && followedIds.has(s.id)) {
-            nextMap[s.username] = true
+        const nextMap: Record<string, FollowRelationState> = {}
+        const realIds = list
+          .map((s) => s.id)
+          .filter((id): id is string => Boolean(id && !id.startsWith("s")))
+
+        if (isAuthenticated && realIds.length > 0) {
+          try {
+            const statuses = await contentService.getFollowStatuses(realIds)
+            if (!active) return
+            list.forEach((s) => {
+              if (s.id && statuses[s.id]) {
+                nextMap[s.username] = normalizeFollowStatus(statuses[s.id])
+              }
+            })
+          } catch {
+            // Fallback to individual checks or empty map
           }
-        })
+        }
         setFollowedMap((prev) => ({ ...prev, ...nextMap }))
       } catch {
         if (active) setSuggestions([])
@@ -92,13 +111,14 @@ const Sideright = () => {
     loadSuggestions()
 
     const handleFollowUpdated = (e: Event) => {
-      const customEvent = e as CustomEvent<{ userId?: string; username?: string; following?: boolean }>
-      if (customEvent.detail?.username && typeof customEvent.detail.following === "boolean") {
-        setFollowedMap((prev) => ({
-          ...prev,
-          [customEvent.detail.username!]: customEvent.detail.following!,
-        }))
-      }
+      const detail = (e as CustomEvent<FollowUpdatedEventDetail>).detail
+      if (!detail?.username) return
+      const nextStatus: FollowRelationState =
+        detail.status ?? (detail.following ? "FOLLOWING" : "NONE")
+      setFollowedMap((prev) => ({
+        ...prev,
+        [detail.username!]: nextStatus,
+      }))
     }
 
     const handleBlockUpdated = (e: Event) => {
@@ -132,54 +152,80 @@ const Sideright = () => {
       return
     }
 
-    const currentFollowing = Boolean(followedMap[sug.username])
-    const nextState = !currentFollowing
-    setFollowedMap((prev) => ({ ...prev, [sug.username]: nextState }))
-
+    const prevStatus: FollowRelationState = followedMap[sug.username] ?? "NONE"
     const isRealUuid = sug.id && !sug.id.startsWith("s")
+
     if (isRealUuid) {
+      const optimisticNext: FollowRelationState =
+        prevStatus === "NONE" ? (sug.privateAccount ? "PENDING" : "FOLLOWING") : "NONE"
+      setFollowedMap((prev) => ({ ...prev, [sug.username]: optimisticNext }))
       try {
-        if (nextState) {
+        if (prevStatus === "NONE") {
           const res = await contentService.followUser(sug.id)
-          if (res.status === "PENDING") {
+          const actualStatus: FollowRelationState =
+            res.status === "PENDING" ? "PENDING" : "FOLLOWING"
+          setFollowedMap((prev) => ({ ...prev, [sug.username]: actualStatus }))
+          if (actualStatus === "PENDING") {
             toast.info(`Đã gửi yêu cầu theo dõi @${sug.username}`)
           } else {
             toast.success(`Đã theo dõi @${sug.username}`)
           }
+          dispatchFollowUpdated({
+            userId: sug.id,
+            username: sug.username,
+            status: actualStatus,
+            prevStatus,
+            source: "sideright",
+          })
         } else {
           await contentService.unfollowUser(sug.id)
-          toast.success(`Đã hủy theo dõi @${sug.username}`)
-        }
-
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(
-            new CustomEvent("snapgram:follow-updated", {
-              detail: { userId: sug.id, username: sug.username, following: nextState },
-            })
-          )
+          setFollowedMap((prev) => ({ ...prev, [sug.username]: "NONE" }))
+          if (prevStatus === "PENDING") {
+            toast.info(`Đã hủy yêu cầu theo dõi @${sug.username}`)
+          } else {
+            toast.success(`Đã hủy theo dõi @${sug.username}`)
+          }
+          dispatchFollowUpdated({
+            userId: sug.id,
+            username: sug.username,
+            status: "NONE",
+            prevStatus,
+            source: "sideright",
+          })
         }
       } catch (err: any) {
-        // Nếu lỗi 409 (đã theo dõi từ trước), giữ nguyên trạng thái đang theo dõi
         const status = err?.response?.status
         const msg = err?.response?.data?.message || err?.message || ""
-        if (nextState && (status === 409 || msg.includes("Already following"))) {
-          setFollowedMap((prev) => ({ ...prev, [sug.username]: true }))
-          toast.success(`Đang theo dõi @${sug.username}`)
-          if (typeof window !== "undefined") {
-            window.dispatchEvent(
-              new CustomEvent("snapgram:follow-updated", {
-                detail: { userId: sug.id, username: sug.username, following: true },
-              })
-            )
+        if (prevStatus === "NONE" && (status === 409 || msg.includes("Already following"))) {
+          try {
+            const actual = await contentService.getFollowStatus(sug.id)
+            const synced = normalizeFollowStatus(actual)
+            setFollowedMap((prev) => ({ ...prev, [sug.username]: synced }))
+            if (synced === "PENDING") {
+              toast.info(`Bạn đã gửi yêu cầu theo dõi @${sug.username}`)
+            } else if (synced === "FOLLOWING") {
+              toast.success(`Đang theo dõi @${sug.username}`)
+            }
+            dispatchFollowUpdated({
+              userId: sug.id,
+              username: sug.username,
+              status: synced,
+              prevStatus,
+              source: "sideright",
+            })
+          } catch {
+            setFollowedMap((prev) => ({ ...prev, [sug.username]: prevStatus }))
+            toast.error("Không thể cập nhật theo dõi.")
           }
         } else {
-          // Rollback optimistic update on real error
-          setFollowedMap((prev) => ({ ...prev, [sug.username]: currentFollowing }))
+          setFollowedMap((prev) => ({ ...prev, [sug.username]: prevStatus }))
           toast.error("Không thể cập nhật theo dõi.")
         }
       }
     } else {
-      if (nextState) {
+      const nextStatus: FollowRelationState = prevStatus === "NONE" ? "FOLLOWING" : "NONE"
+      setFollowedMap((prev) => ({ ...prev, [sug.username]: nextStatus }))
+      if (nextStatus === "FOLLOWING") {
         toast.success(`Đã theo dõi @${sug.username}`)
       } else {
         toast.success(`Đã hủy theo dõi @${sug.username}`)
@@ -252,7 +298,8 @@ const Sideright = () => {
             </div>
 
             {suggestions.map((sug) => {
-              const isFollowed = Boolean(followedMap[sug.username])
+              const relStatus: FollowRelationState = followedMap[sug.username] ?? "NONE"
+              const hasRelation = relStatus !== "NONE"
               return (
                 <div
                   key={sug.id || sug.username}
@@ -281,12 +328,12 @@ const Sideright = () => {
                     type="button"
                     onClick={() => handleToggleFollow(sug)}
                     className={`font-semibold text-xs transition duration-75 shrink-0 ${
-                      isFollowed
+                      hasRelation
                         ? "text-muted-foreground hover:text-foreground"
                         : "text-blue-500 hover:opacity-80"
                     }`}
                   >
-                    {isFollowed ? "Đang theo dõi" : "Theo dõi"}
+                    {formatFollowLabel(relStatus)}
                   </button>
                 </div>
               )

@@ -21,6 +21,12 @@ import { CommentPanel } from "@/components/content/comment-panel"
 import { TaggedText } from "@/components/content/tagged-text"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { resolveStorageUrl, safePoster } from "@/lib/media"
+import {
+  dispatchFollowUpdated,
+  formatFollowLabel,
+  normalizeFollowStatus,
+  type FollowRelationState,
+} from "@/lib/follow"
 import { toast } from "sonner"
 import type { PostResponse } from "@/types/content.type"
 
@@ -39,7 +45,7 @@ export default function ReelPage({
   const [isLiked, setIsLiked] = useState(false)
   const [likesCount, setLikesCount] = useState(0)
   const [isBookmarked, setIsBookmarked] = useState(false)
-  const [isFollowing, setIsFollowing] = useState(false)
+  const [followStatus, setFollowStatus] = useState<FollowRelationState>("NONE")
   const [isFollowPending, setIsFollowPending] = useState(false)
   const [isMuted, setIsMuted] = useState(true)
   const [isPlaying, setIsPlaying] = useState(true)
@@ -68,7 +74,7 @@ export default function ReelPage({
         if (p.authorId) {
           contentService
             .getFollowStatus(p.authorId)
-            .then((st) => setIsFollowing(Boolean(st.following)))
+            .then((st) => setFollowStatus(normalizeFollowStatus(st)))
             .catch(() => {})
         }
       }
@@ -117,20 +123,36 @@ export default function ReelPage({
     requireAuth(async () => {
       const authorId = postData?.authorId
       if (!authorId || isFollowPending) return
-      const wasFollowing = isFollowing
-      const next = !wasFollowing
-      setIsFollowing(next)
+      const prevStatus = followStatus
+      const isNone = prevStatus === "NONE"
+      setFollowStatus(isNone ? "FOLLOWING" : "NONE")
       setIsFollowPending(true)
       try {
-        if (next) {
-          await contentService.followUser(authorId)
+        if (isNone) {
+          const res = await contentService.followUser(authorId)
+          const nextStatus: FollowRelationState =
+            res.status === "PENDING" ? "PENDING" : "FOLLOWING"
+          setFollowStatus(nextStatus)
+          dispatchFollowUpdated({
+            userId: authorId,
+            status: nextStatus,
+            prevStatus,
+            source: "reel-page",
+          })
         } else {
           await contentService.unfollowUser(authorId)
+          setFollowStatus("NONE")
+          dispatchFollowUpdated({
+            userId: authorId,
+            status: "NONE",
+            prevStatus,
+            source: "reel-page",
+          })
         }
       } catch {
-        setIsFollowing(wasFollowing)
+        setFollowStatus(prevStatus)
         toast.error(
-          next ? "Không thể theo dõi người dùng này." : "Không thể bỏ theo dõi."
+          isNone ? "Không thể theo dõi người dùng này." : "Không thể bỏ theo dõi."
         )
       } finally {
         setIsFollowPending(false)
@@ -366,12 +388,12 @@ export default function ReelPage({
                     onClick={handleToggleFollow}
                     disabled={isFollowPending}
                     className={`text-xs font-semibold px-2.5 py-1 rounded-md border transition backdrop-blur-sm disabled:opacity-60 ${
-                      isFollowing
+                      followStatus !== "NONE"
                         ? "border-white/40 bg-white/15 text-white hover:bg-white/25"
                         : "border-white/40 text-white hover:bg-white/20"
                     }`}
                   >
-                    {isFollowing ? "Đang theo dõi" : "Theo dõi"}
+                    {formatFollowLabel(followStatus)}
                   </button>
                 )}
               </div>

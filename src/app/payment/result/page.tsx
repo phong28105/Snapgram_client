@@ -19,7 +19,11 @@ import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { useAuth } from "@/hooks/use-auth"
 import { paymentService } from "@/services/payment.service"
 import { getErrorMessage } from "@/lib/api"
-import { formatPaymentAmount, formatPaymentProvider } from "@/lib/payment"
+import {
+  formatPaymentAmount,
+  formatPaymentProvider,
+  getPaymentProviderLogo,
+} from "@/lib/payment"
 import { formatBlueTickExpiry } from "@/lib/verified"
 import type { PaymentOrderResponse, PaymentStatus } from "@/types/payment.type"
 
@@ -308,7 +312,18 @@ function PaymentResultContent({
             {providerName && (
               <div className="flex items-center justify-between gap-3">
                 <span className="text-muted-foreground">Phương thức</span>
-                <span className="font-semibold">{providerName}</span>
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  {getPaymentProviderLogo(order.provider) && (
+                    <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-white p-0.5 border border-border/60 overflow-hidden">
+                      <img
+                        src={getPaymentProviderLogo(order.provider)!}
+                        alt={providerName}
+                        className="h-full w-full object-contain"
+                      />
+                    </span>
+                  )}
+                  {providerName}
+                </span>
               </div>
             )}
             <div className="flex items-center justify-between gap-3">

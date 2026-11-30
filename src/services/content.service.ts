@@ -455,6 +455,34 @@ export const contentService = {
     return response.data;
   },
 
+  /**
+   * Tra cứu batch trạng thái follow với nhiều user
+   * POST /api/follows/statuses
+   */
+  async getFollowStatuses(
+    targetUserIds: string[]
+  ): Promise<Record<string, { following: boolean; status?: string | null }>> {
+    if (!targetUserIds || targetUserIds.length === 0) return {};
+    const response = await apiClient.post<
+      Record<string, { following: boolean; status?: string | null }>
+    >("/api/follows/statuses", { targetUserIds: targetUserIds.slice(0, 50) });
+    return response.data;
+  },
+
+  /**
+   * Số lượng followers và following của một user
+   * GET /api/follows/counts/{userId}
+   */
+  async getFollowCounts(
+    userId: string
+  ): Promise<{ followersCount: number; followingCount: number }> {
+    const response = await apiClient.get<{
+      followersCount: number;
+      followingCount: number;
+    }>(`/api/follows/counts/${encodeURIComponent(userId)}`);
+    return response.data;
+  },
+
   // ==========================================
   // 6. SAVED POSTS & COLLECTIONS API
   // ==========================================
