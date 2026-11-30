@@ -15,8 +15,18 @@ const providerNames: Record<PaymentProvider, string> = {
   PAYPAL: "PayPal",
 }
 
+export const PAYMENT_PROVIDER_LOGO: Record<PaymentProvider, string> = {
+  MOMO: "/png/momo.png",
+  VNPAY: "/png/VNPAY.webp",
+  PAYPAL: "/svg/paypal.svg",
+}
+
 export function formatPaymentProvider(provider?: PaymentProvider, _testMode?: boolean): string {
   return provider ? providerNames[provider] : ""
+}
+
+export function getPaymentProviderLogo(provider?: PaymentProvider): string | null {
+  return provider ? PAYMENT_PROVIDER_LOGO[provider] ?? null : null
 }
 
 export function isPaypalApprovalUrl(value: string, testMode: boolean): boolean {

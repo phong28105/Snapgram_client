@@ -37,6 +37,12 @@ import { MediaPicker, type PickedMedia } from "@/components/ui/media-picker"
 import { UploadProgressCard } from "@/components/ui/upload-progress-card"
 import { useMediaUpload } from "@/hooks/use-media-upload"
 import { resolveStorageUrl } from "@/lib/media"
+import {
+  dispatchFollowUpdated,
+  formatFollowLabel,
+  normalizeFollowStatus,
+  type FollowRelationState,
+} from "@/lib/follow"
 import { toast } from "sonner"
 import type { CommentMediaType, CommentResponse, PostResponse, ReportTargetType } from "@/types/content.type"
 
@@ -110,7 +116,7 @@ export default function PostModal({
   const [commentInput, setCommentInput] = useState("")
   const { uploading: commentUpload, upload: uploadCommentImage } = useMediaUpload()
   const isUploadingMedia = Boolean(commentUpload)
-  const [isFollowing, setIsFollowing] = useState(false)
+  const [followStatus, setFollowStatus] = useState<FollowRelationState>("NONE")
   const [reportTarget, setReportTarget] = useState<{
     type: ReportTargetType
     id: string
@@ -130,6 +136,12 @@ export default function PostModal({
 
       if (isAuthenticated) {
         contentService.interactPost(postId, { type: "VIEW" }).catch(() => {})
+        if (p.authorId && p.authorId !== user?.id) {
+          contentService
+            .getFollowStatus(p.authorId)
+            .then((st) => setFollowStatus(normalizeFollowStatus(st)))
+            .catch(() => {})
+        }
       }
 
       const rootRes = await contentService.getRootComments(postId, 0, 30)
@@ -473,26 +485,46 @@ export default function PostModal({
                       type="button"
                       onClick={() =>
                         requireAuth(async () => {
-                          const next = !isFollowing
-                          setIsFollowing(next)
-                          if (postData?.authorId) {
-                            try {
-                              if (next) {
-                                await contentService.followUser(postData.authorId)
-                              } else {
-                                await contentService.unfollowUser(postData.authorId)
-                              }
-                            } catch {}
+                          if (!postData?.authorId) return
+                          const prevStatus = followStatus
+                          const isNone = prevStatus === "NONE"
+                          setFollowStatus(isNone ? "FOLLOWING" : "NONE")
+                          try {
+                            if (isNone) {
+                              const res = await contentService.followUser(postData.authorId)
+                              const nextStatus: FollowRelationState =
+                                res.status === "PENDING" ? "PENDING" : "FOLLOWING"
+                              setFollowStatus(nextStatus)
+                              dispatchFollowUpdated({
+                                userId: postData.authorId,
+                                username: authorUsername,
+                                status: nextStatus,
+                                prevStatus,
+                                source: "post-modal",
+                              })
+                            } else {
+                              await contentService.unfollowUser(postData.authorId)
+                              setFollowStatus("NONE")
+                              dispatchFollowUpdated({
+                                userId: postData.authorId,
+                                username: authorUsername,
+                                status: "NONE",
+                                prevStatus,
+                                source: "post-modal",
+                              })
+                            }
+                          } catch {
+                            setFollowStatus(prevStatus)
                           }
                         })
                       }
                       className={`font-semibold transition ${
-                        isFollowing
+                        followStatus !== "NONE"
                           ? "text-muted-foreground hover:text-foreground"
                           : "text-primary hover:opacity-80"
                       }`}
                     >
-                      {isFollowing ? "Đang theo dõi" : "Theo dõi"}
+                      {formatFollowLabel(followStatus)}
                     </button>
                   </>
                 )}
