@@ -25,6 +25,7 @@ import {
   dispatchFollowUpdated,
   formatFollowLabel,
   normalizeFollowStatus,
+  updateFollowRelation,
   type FollowRelationState,
 } from "@/lib/follow"
 import { toast } from "sonner"
@@ -124,35 +125,19 @@ export default function ReelPage({
       const authorId = postData?.authorId
       if (!authorId || isFollowPending) return
       const prevStatus = followStatus
-      const isNone = prevStatus === "NONE"
-      setFollowStatus(isNone ? "FOLLOWING" : "NONE")
       setIsFollowPending(true)
       try {
-        if (isNone) {
-          const res = await contentService.followUser(authorId)
-          const nextStatus: FollowRelationState =
-            res.status === "PENDING" ? "PENDING" : "FOLLOWING"
-          setFollowStatus(nextStatus)
-          dispatchFollowUpdated({
-            userId: authorId,
-            status: nextStatus,
-            prevStatus,
-            source: "reel-page",
-          })
-        } else {
-          await contentService.unfollowUser(authorId)
-          setFollowStatus("NONE")
-          dispatchFollowUpdated({
-            userId: authorId,
-            status: "NONE",
-            prevStatus,
-            source: "reel-page",
-          })
-        }
+        const nextStatus = await updateFollowRelation(authorId, prevStatus)
+        setFollowStatus(nextStatus)
+        dispatchFollowUpdated({
+          userId: authorId,
+          status: nextStatus,
+          prevStatus,
+          source: "reel-page",
+        })
       } catch {
-        setFollowStatus(prevStatus)
         toast.error(
-          isNone ? "Không thể theo dõi người dùng này." : "Không thể bỏ theo dõi."
+          prevStatus === "NONE" ? "Không thể theo dõi người dùng này." : "Không thể bỏ theo dõi."
         )
       } finally {
         setIsFollowPending(false)

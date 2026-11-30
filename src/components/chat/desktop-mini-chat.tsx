@@ -37,7 +37,7 @@ function MiniChatWidget() {
           <MessageCircle className="w-4 h-4 text-primary" />
           <span>Tin nhắn</span>
           {unreadTotal > 0 && (
-            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-primary text-primary-foreground text-[10px] font-bold flex items-center justify-center">
+            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center">
               {unreadTotal > 99 ? "99+" : unreadTotal}
             </span>
           )}

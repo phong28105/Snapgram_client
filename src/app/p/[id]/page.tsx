@@ -43,6 +43,7 @@ import {
   dispatchFollowUpdated,
   formatFollowLabel,
   normalizeFollowStatus,
+  updateFollowRelation,
   type FollowRelationState,
 } from "@/lib/follow"
 import { toast } from "sonner"
@@ -123,6 +124,8 @@ export default function PostPage({
   const { uploading: commentUpload, upload: uploadCommentImage } = useMediaUpload()
   const isUploadingMedia = Boolean(commentUpload)
   const [followStatus, setFollowStatus] = useState<FollowRelationState>("NONE")
+  const [isFollowPending, setIsFollowPending] = useState(false)
+  const followInFlight = React.useRef(false)
 
   // Edit & Report Modals
   const [isEditOpen, setIsEditOpen] = useState(false)
@@ -459,36 +462,26 @@ export default function PostPage({
         toast.error("Bạn không thể tự theo dõi chính mình.")
         return
       }
-      if (!postData?.authorId) return
+      const authorId = postData?.authorId
+      if (!authorId || followInFlight.current) return
       const prevStatus = followStatus
-      const isNone = prevStatus === "NONE"
-      setFollowStatus(isNone ? "FOLLOWING" : "NONE")
+      followInFlight.current = true
+      setIsFollowPending(true)
       try {
-        if (isNone) {
-          const res = await contentService.followUser(postData.authorId)
-          const nextStatus: FollowRelationState =
-            res.status === "PENDING" ? "PENDING" : "FOLLOWING"
-          setFollowStatus(nextStatus)
-          dispatchFollowUpdated({
-            userId: postData.authorId,
-            username: authorUsername,
-            status: nextStatus,
-            prevStatus,
-            source: "post-page",
-          })
-        } else {
-          await contentService.unfollowUser(postData.authorId)
-          setFollowStatus("NONE")
-          dispatchFollowUpdated({
-            userId: postData.authorId,
-            username: authorUsername,
-            status: "NONE",
-            prevStatus,
-            source: "post-page",
-          })
-        }
+        const nextStatus = await updateFollowRelation(authorId, prevStatus)
+        setFollowStatus(nextStatus)
+        dispatchFollowUpdated({
+          userId: authorId,
+          username: authorUsername,
+          status: nextStatus,
+          prevStatus,
+          source: "post-page",
+        })
       } catch {
-        setFollowStatus(prevStatus)
+        // Leave the last known status in place.
+      } finally {
+        followInFlight.current = false
+        setIsFollowPending(false)
       }
     })
   }
@@ -569,10 +562,11 @@ export default function PostPage({
                       <button
                         type="button"
                         onClick={handleToggleFollowAuthor}
-                        className={`font-semibold transition ${
+                        disabled={isFollowPending}
+                        className={`font-semibold transition disabled:cursor-wait disabled:opacity-60 ${
                           followStatus !== "NONE"
-                            ? "text-muted-foreground hover:text-foreground"
-                            : "text-primary hover:opacity-80"
+                            ? "text-muted-foreground enabled:hover:text-foreground"
+                            : "text-blue-700 dark:text-blue-400 enabled:hover:underline"
                         }`}
                       >
                         {formatFollowLabel(followStatus)}
