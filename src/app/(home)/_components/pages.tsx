@@ -14,6 +14,7 @@ import {
   Loader2,
   MessageCircle,
   Pencil,
+  Play,
   Send,
   Smile,
   Trash2,
@@ -49,7 +50,7 @@ import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { MediaPicker, type PickedMedia } from "@/components/ui/media-picker"
 import { UploadProgressCard } from "@/components/ui/upload-progress-card"
 import { useMediaUpload } from "@/hooks/use-media-upload"
-import { resolveStorageUrl } from "@/lib/media"
+import { isVideoMedia, resolveStorageUrl, safePoster } from "@/lib/media"
 import { FeedSkeleton } from "@/components/content/post-skeleton"
 
 interface CommentItem {
@@ -73,6 +74,7 @@ interface PostProps {
     avatar: string
   }
   image: string
+  contentType?: PostResponse["contentType"]
   mediaItems?: Array<{
     id?: string
     mediaUrl: string
@@ -123,6 +125,7 @@ function mapPostResponseToCard(
       avatar,
     },
     image: firstMedia,
+    contentType: p.contentType,
     mediaItems:
       p.mediaItems && p.mediaItems.length > 0
         ? p.mediaItems.map((m) => ({
@@ -162,6 +165,36 @@ function PostCard({
   const [comments, setComments] = useState<CommentItem[]>(post.initialComments)
   const [commentInput, setCommentInput] = useState("")
   const [showHeartPop, setShowHeartPop] = useState(false)
+  const [refreshedCommentCount, setRefreshedCommentCount] = useState<number>()
+  const firstMedia = post.mediaItems?.[0]
+  const previewUrl = firstMedia?.mediaUrl || post.image
+  const contentType = post.contentType?.toUpperCase()
+  const isReel = (post.mediaItems?.length ?? 1) <= 1 && (
+    contentType === "REEL" ||
+    (contentType === "VIDEO" && previewUrl !== "/profile.jpg" && (isVideoMedia(previewUrl, firstMedia?.mediaType) || !firstMedia?.mediaType))
+  )
+  const postHref = isReel ? `/reel/${post.id}` : `/p/${post.id}`
+  const commentsHref = isReel ? `${postHref}?comments=1` : postHref
+  const reelPoster = safePoster(firstMedia?.thumbnailUrl, previewUrl)
+
+  useEffect(() => {
+    if (!isReel || !post.isReal) return
+    let version = 0
+    const onCommentsChanged = (event: Event) => {
+      if ((event as CustomEvent<{ postId: string }>).detail?.postId !== post.id) return
+      const requestVersion = ++version
+      void contentService.getPost(post.id).then(updated => {
+        if (version === requestVersion && typeof updated.commentCount === "number") {
+          setRefreshedCommentCount(updated.commentCount)
+        }
+      }).catch(() => {})
+    }
+    window.addEventListener("snapgram:reel-comments-changed", onCommentsChanged)
+    return () => {
+      ++version
+      window.removeEventListener("snapgram:reel-comments-changed", onCommentsChanged)
+    }
+  }, [isReel, post.id, post.isReal])
   const { uploading: commentUpload, upload: uploadCommentImage } = useMediaUpload()
   const isUploadingMedia = Boolean(commentUpload)
 
@@ -288,8 +321,8 @@ function PostCard({
   const handleSharePost = () => {
     const shareUrl =
       typeof window !== "undefined"
-        ? `${window.location.origin}/p/${post.id}`
-        : `/p/${post.id}`
+        ? `${window.location.origin}${postHref}`
+        : postHref
 
     if (post.isReal && isAuthenticated) {
       contentService.interactPost(post.id, { type: "SHARE" }).catch(() => {})
@@ -388,10 +421,9 @@ function PostCard({
     }
   }
 
-  const totalCommentsCount = Math.max(
-    post.commentCount ?? 0,
-    comments.length
-  )
+  const totalCommentsCount = isReel
+    ? refreshedCommentCount ?? post.commentCount ?? 0
+    : Math.max(post.commentCount ?? 0, comments.length)
 
   return (
     <div className="flex flex-col border-b border-border/60 pb-5 pt-3">
@@ -489,19 +521,44 @@ function PostCard({
         </DropdownMenu>
       </div>
 
-      {/* Post Media Carousel with arrows, pagination dots and double-tap heart */}
-      <PostMediaCarousel
-        items={
-          post.mediaItems && post.mediaItems.length > 0
-            ? post.mediaItems
-            : [{ mediaUrl: post.image }]
-        }
-        alt={post.caption}
-        aspectRatioClassName="aspect-square"
-        onDoubleTap={handleDoubleTap}
-        showHeartPop={showHeartPop}
-        linkHref={`/p/${post.id}`}
-      />
+      {isReel ? (
+        <Link
+          href={postHref}
+          scroll={false}
+          aria-label="Mở Reel"
+          className="group relative mx-auto block aspect-[9/16] w-full max-w-[min(24rem,42svh)] overflow-hidden rounded-md bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+        >
+          {previewUrl && previewUrl !== "/profile.jpg" && (
+            <video
+              src={previewUrl}
+              poster={reelPoster}
+              preload={reelPoster ? "none" : "metadata"}
+              muted
+              playsInline
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+            />
+          )}
+          <span className="pointer-events-none absolute inset-0 grid place-items-center" aria-hidden="true">
+            <span className="rounded-full bg-black/60 p-3 text-white transition group-hover:bg-black/80">
+              <Play className="size-6 fill-current" />
+            </span>
+          </span>
+        </Link>
+      ) : (
+        <PostMediaCarousel
+          items={
+            post.mediaItems && post.mediaItems.length > 0
+              ? post.mediaItems
+              : [{ mediaUrl: post.image }]
+          }
+          alt={post.caption}
+          aspectRatioClassName="aspect-square"
+          onDoubleTap={handleDoubleTap}
+          showHeartPop={showHeartPop}
+          linkHref={`/p/${post.id}`}
+        />
+      )}
 
       {/* Action Buttons: Like, Comment, Share, Bookmark */}
       <div className="flex items-center justify-between pt-3 pb-1 px-1">
@@ -520,7 +577,7 @@ function PostCard({
           </button>
 
           <Link
-            href={`/p/${post.id}`}
+            href={commentsHref}
             scroll={false}
             className="hover:opacity-75 transition text-foreground"
             aria-label="Bình luận"
@@ -577,7 +634,7 @@ function PostCard({
       {/* View Comments Link */}
       {totalCommentsCount > 0 && (
         <Link
-          href={`/p/${post.id}`}
+          href={commentsHref}
           scroll={false}
           className="px-1 text-xs text-muted-foreground mt-1 hover:text-foreground transition block"
         >
@@ -585,71 +642,79 @@ function PostCard({
         </Link>
       )}
 
-      {/* Top 2 Comments preview */}
-      <div className="px-1 space-y-1 mt-1 text-xs">
-        {comments.slice(-2).map((c) => {
-          // Bình luận của chính tác giả bài viết -> gắn badge "Tác giả"
-          const isByPostAuthor = Boolean(
-            (c.authorId && post.authorId && c.authorId === post.authorId) ||
-              (c.username &&
-                post.author.username &&
-                c.username.toLowerCase() === post.author.username.toLowerCase())
-          )
-          return (
-            <div key={c.id} className="leading-tight space-y-1">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="font-semibold">{c.username}</span>
-                {isByPostAuthor && <AuthorBadge />}
-                {c.mediaType === "STICKER" ? (
-                  <span className="text-2xl leading-none">{c.text}</span>
-                ) : (
-                  c.text && <span className="text-foreground/90"><TaggedText text={c.text} /></span>
-                )}
-              </div>
-              {c.mediaUrl && (
-                <div className="mt-0.5 rounded-lg overflow-hidden max-w-[140px] max-h-[140px] border border-border/50 bg-black/5">
-                  <img
-                    src={resolveStorageUrl(c.mediaUrl)}
-                    alt="Bình luận ảnh"
-                    className="w-full h-full object-cover"
-                  />
+      {isReel ? (
+        <Link href={commentsHref} scroll={false} className="mt-2 block border-t border-border/40 px-1 pt-2 text-xs text-muted-foreground transition hover:text-foreground">
+          Thêm bình luận…
+        </Link>
+      ) : (
+        <>
+          {/* Top 2 Comments preview */}
+          <div className="px-1 space-y-1 mt-1 text-xs">
+            {comments.slice(-2).map((c) => {
+              // Bình luận của chính tác giả bài viết -> gắn badge "Tác giả"
+              const isByPostAuthor = Boolean(
+                (c.authorId && post.authorId && c.authorId === post.authorId) ||
+                  (c.username &&
+                    post.author.username &&
+                    c.username.toLowerCase() === post.author.username.toLowerCase())
+              )
+              return (
+                <div key={c.id} className="leading-tight space-y-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-semibold">{c.username}</span>
+                    {isByPostAuthor && <AuthorBadge />}
+                    {c.mediaType === "STICKER" ? (
+                      <span className="text-2xl leading-none">{c.text}</span>
+                    ) : (
+                      c.text && <span className="text-foreground/90"><TaggedText text={c.text} /></span>
+                    )}
+                  </div>
+                  {c.mediaUrl && (
+                    <div className="mt-0.5 rounded-lg overflow-hidden max-w-[140px] max-h-[140px] border border-border/50 bg-black/5">
+                      <img
+                        src={resolveStorageUrl(c.mediaUrl)}
+                        alt="Bình luận ảnh"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          )
-        })}
-      </div>
+              )
+            })}
+          </div>
 
-      {/* Inline Comment Input Form */}
-      {commentUpload && (
-        <div className="px-1 pt-1.5">
-          <UploadProgressCard upload={commentUpload} compact />
-        </div>
-      )}
-      <form
-        onSubmit={handleAddComment}
-        className="flex items-center gap-2 mt-2 pt-2 border-t border-border/40 px-1"
-      >
-        <MediaPicker
-          onPick={handlePickCommentMedia}
-          disabled={isUploadingMedia}
-        />
-        <TagComposer
-          value={commentInput}
-          onValueChange={setCommentInput}
-          suggestionsEnabled={isAuthenticated}
-          placeholder="Thêm bình luận..."
-          className="flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none border-none py-1"
-        />
-        {commentInput.trim() && (
-          <button
-            type="submit"
-            className="text-xs font-semibold text-primary hover:text-primary/80 transition"
+          {/* Inline Comment Input Form */}
+          {commentUpload && (
+            <div className="px-1 pt-1.5">
+              <UploadProgressCard upload={commentUpload} compact />
+            </div>
+          )}
+          <form
+            onSubmit={handleAddComment}
+            className="flex items-center gap-2 mt-2 pt-2 border-t border-border/40 px-1"
           >
-            Đăng
-          </button>
-        )}
-      </form>
+            <MediaPicker
+              onPick={handlePickCommentMedia}
+              disabled={isUploadingMedia}
+            />
+            <TagComposer
+              value={commentInput}
+              onValueChange={setCommentInput}
+              suggestionsEnabled={isAuthenticated}
+              placeholder="Thêm bình luận..."
+              className="flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none border-none py-1"
+            />
+            {commentInput.trim() && (
+              <button
+                type="submit"
+                className="text-xs font-semibold text-primary hover:text-primary/80 transition"
+              >
+                Đăng
+              </button>
+            )}
+          </form>
+        </>
+      )}
 
       {/* Edit Post Modal */}
       <EditPostDialog

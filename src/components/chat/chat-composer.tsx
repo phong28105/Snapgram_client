@@ -205,7 +205,7 @@ export function ChatComposer({ busy, onSend, onPick, onTyping, onResize }: Props
           className="flex-1 min-w-0 box-border resize-none overflow-y-auto bg-muted/60 px-3.5 py-2 rounded-2xl text-xs outline-none focus:ring-1 focus:ring-primary border border-transparent focus:border-primary/40 [scrollbar-color:transparent_transparent] hover:[scrollbar-color:auto] focus:[scrollbar-color:auto]"
         />
         <button type="submit" disabled={(!draft.text.trim() && !draft.image) || disabled}
-          className="p-2 rounded-full bg-primary text-primary-foreground disabled:opacity-40 hover:opacity-90 transition shrink-0" aria-label="Gửi">
+          className="p-2 rounded-full bg-blue-600 text-white enabled:hover:bg-blue-700 disabled:opacity-40 transition shrink-0" aria-label="Gửi">
           {disabled ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
         </button>
       </div>

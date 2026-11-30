@@ -41,6 +41,7 @@ import {
   dispatchFollowUpdated,
   formatFollowLabel,
   normalizeFollowStatus,
+  updateFollowRelation,
   type FollowRelationState,
 } from "@/lib/follow"
 import { toast } from "sonner"
@@ -117,6 +118,8 @@ export default function PostModal({
   const { uploading: commentUpload, upload: uploadCommentImage } = useMediaUpload()
   const isUploadingMedia = Boolean(commentUpload)
   const [followStatus, setFollowStatus] = useState<FollowRelationState>("NONE")
+  const [isFollowPending, setIsFollowPending] = useState(false)
+  const followInFlight = React.useRef(false)
   const [reportTarget, setReportTarget] = useState<{
     type: ReportTargetType
     id: string
@@ -433,6 +436,32 @@ export default function PostModal({
     )
   )
 
+  const handleToggleFollowAuthor = () => {
+    requireAuth(async () => {
+      const authorId = postData?.authorId
+      if (!authorId || isOwner || followInFlight.current) return
+      const prevStatus = followStatus
+      followInFlight.current = true
+      setIsFollowPending(true)
+      try {
+        const nextStatus = await updateFollowRelation(authorId, prevStatus)
+        setFollowStatus(nextStatus)
+        dispatchFollowUpdated({
+          userId: authorId,
+          username: authorUsername,
+          status: nextStatus,
+          prevStatus,
+          source: "post-modal",
+        })
+      } catch {
+        // Leave the last known status in place.
+      } finally {
+        followInFlight.current = false
+        setIsFollowPending(false)
+      }
+    })
+  }
+
   return (
     <Dialog
       open
@@ -483,45 +512,12 @@ export default function PostModal({
                     <span className="text-muted-foreground mx-1.5">•</span>
                     <button
                       type="button"
-                      onClick={() =>
-                        requireAuth(async () => {
-                          if (!postData?.authorId) return
-                          const prevStatus = followStatus
-                          const isNone = prevStatus === "NONE"
-                          setFollowStatus(isNone ? "FOLLOWING" : "NONE")
-                          try {
-                            if (isNone) {
-                              const res = await contentService.followUser(postData.authorId)
-                              const nextStatus: FollowRelationState =
-                                res.status === "PENDING" ? "PENDING" : "FOLLOWING"
-                              setFollowStatus(nextStatus)
-                              dispatchFollowUpdated({
-                                userId: postData.authorId,
-                                username: authorUsername,
-                                status: nextStatus,
-                                prevStatus,
-                                source: "post-modal",
-                              })
-                            } else {
-                              await contentService.unfollowUser(postData.authorId)
-                              setFollowStatus("NONE")
-                              dispatchFollowUpdated({
-                                userId: postData.authorId,
-                                username: authorUsername,
-                                status: "NONE",
-                                prevStatus,
-                                source: "post-modal",
-                              })
-                            }
-                          } catch {
-                            setFollowStatus(prevStatus)
-                          }
-                        })
-                      }
-                      className={`font-semibold transition ${
+                      onClick={handleToggleFollowAuthor}
+                      disabled={isFollowPending}
+                      className={`font-semibold transition disabled:cursor-wait disabled:opacity-60 ${
                         followStatus !== "NONE"
-                          ? "text-muted-foreground hover:text-foreground"
-                          : "text-primary hover:opacity-80"
+                          ? "text-muted-foreground enabled:hover:text-foreground"
+                          : "text-blue-700 dark:text-blue-400 enabled:hover:underline"
                       }`}
                     >
                       {formatFollowLabel(followStatus)}

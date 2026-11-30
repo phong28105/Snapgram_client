@@ -464,7 +464,7 @@ function ChatThreadSession({ conversationId, onBack, backAlwaysVisible = false }
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto px-3 py-3 space-y-1.5 min-h-0"
+        className="flex-1 overflow-y-auto px-3 py-3 space-y-2 min-h-0"
       >
         {isLoading ? (
           <div className="h-full flex items-center justify-center">
@@ -531,17 +531,20 @@ function ChatThreadSession({ conversationId, onBack, backAlwaysVisible = false }
               const isMe = message.senderId === user?.id
               const recalled = message.recalled || recalledIds.has(message.id)
               const isSeen = isMe && !recalled && index === lastOwnReadIndex
+              const bubbleTone = isMe
+                ? "bg-blue-100 text-blue-950 dark:bg-blue-950 dark:text-blue-100 rounded-br-sm"
+                : "bg-muted text-foreground rounded-bl-sm"
               return (
                 <div
                   key={message.id}
                   className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
                 >
-                  <div className="group flex items-center gap-1 max-w-[80%]">
+                  <div className="group flex min-w-0 items-center gap-1.5 max-w-[80%]">
                     {isMe && !recalled && message.status !== "sending" && (
                       <button
                         type="button"
                         onClick={() => handleRecall(message)}
-                        className="opacity-100 md:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition text-muted-foreground hover:text-destructive"
+                        className="shrink-0 opacity-100 md:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition text-muted-foreground hover:text-destructive"
                         title={message.status === "failed" ? "Bỏ tin gửi lỗi" : "Thu hồi tin nhắn"}
                       >
                         {message.status === "failed" ? <X className="w-3 h-3" /> : <RotateCcw className="w-3 h-3" />}
@@ -563,7 +566,7 @@ function ChatThreadSession({ conversationId, onBack, backAlwaysVisible = false }
                     ) : message.mediaUrl &&
                       (message.type === "IMAGE" || message.type === "GIF") ? (
                       /* Ảnh / GIF: hiển thị ảnh, kèm chú thích nếu có */
-                      <div className="space-y-1">
+                      <div className="min-w-0 max-w-[230px] space-y-1.5">
                         <a
                           href={resolveStorageUrl(message.mediaUrl)}
                           target="_blank"
@@ -574,7 +577,7 @@ function ChatThreadSession({ conversationId, onBack, backAlwaysVisible = false }
                             src={resolveStorageUrl(message.mediaUrl)}
                             alt="media"
                             loading="lazy"
-                            className={`max-w-[230px] max-h-[300px] rounded-xl object-cover border border-border ${
+                            className={`max-w-full max-h-[300px] rounded-xl object-cover border border-border ${
                               message.status === "failed"
                                 ? "opacity-60 ring-1 ring-destructive"
                                 : ""
@@ -583,11 +586,7 @@ function ChatThreadSession({ conversationId, onBack, backAlwaysVisible = false }
                         </a>
                         {message.content && (
                           <div
-                            className={`px-3 py-1.5 rounded-2xl text-xs break-words whitespace-pre-wrap ${
-                              isMe
-                                ? "bg-primary text-primary-foreground rounded-br-sm"
-                                : "bg-muted text-foreground rounded-bl-sm"
-                            }`}
+                            className={`px-3 py-1.5 rounded-2xl text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] ${bubbleTone}`}
                           >
                             {message.content}
                           </div>
@@ -595,17 +594,13 @@ function ChatThreadSession({ conversationId, onBack, backAlwaysVisible = false }
                       </div>
                     ) : (
                       <div
-                        className={`px-3 py-1.5 rounded-2xl text-xs break-words whitespace-pre-wrap ${
-                          isMe
-                            ? "bg-primary text-primary-foreground rounded-br-sm"
-                            : "bg-muted text-foreground rounded-bl-sm"
-                        } ${message.status === "failed" ? "opacity-60 ring-1 ring-destructive" : ""}`}
+                        className={`min-w-0 px-3 py-2 rounded-2xl text-sm leading-5 whitespace-pre-wrap [overflow-wrap:anywhere] ${bubbleTone} ${message.status === "failed" ? "opacity-60 ring-1 ring-destructive" : ""}`}
                       >
                         {message.content}
                       </div>
                     )}
                   </div>
-                  <span className="text-[9px] text-muted-foreground px-1 mt-0.5">
+                  <span className="mt-1 px-1 text-[10px] leading-tight tabular-nums text-muted-foreground">
                     {message.status === "sending"
                       ? "Đang gửi…"
                       : message.status === "failed"

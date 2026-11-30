@@ -29,6 +29,7 @@ import {
   dispatchFollowUpdated,
   formatFollowLabel,
   normalizeFollowStatus,
+  updateFollowRelation,
   type FollowRelationState,
 } from "@/lib/follow"
 import { toast } from "sonner"
@@ -319,37 +320,21 @@ export default function ReelsPage() {
     }
     if (pendingFollow[authorId]) return
 
-    const prevStatus: FollowRelationState = followMap[authorId] ?? "NONE"
-    const isNone = prevStatus === "NONE"
-    setFollowMap((prev) => ({ ...prev, [authorId]: isNone ? "FOLLOWING" : "NONE" }))
+    const prevStatus = followMap[authorId] ?? "NONE"
     setPendingFollow((prev) => ({ ...prev, [authorId]: true }))
 
     try {
-      if (isNone) {
-        const res = await contentService.followUser(authorId)
-        const nextStatus: FollowRelationState =
-          res.status === "PENDING" ? "PENDING" : "FOLLOWING"
-        setFollowMap((prev) => ({ ...prev, [authorId]: nextStatus }))
-        dispatchFollowUpdated({
-          userId: authorId,
-          status: nextStatus,
-          prevStatus,
-          source: "reels-page",
-        })
-      } else {
-        await contentService.unfollowUser(authorId)
-        setFollowMap((prev) => ({ ...prev, [authorId]: "NONE" }))
-        dispatchFollowUpdated({
-          userId: authorId,
-          status: "NONE",
-          prevStatus,
-          source: "reels-page",
-        })
-      }
+      const nextStatus = await updateFollowRelation(authorId, prevStatus)
+      setFollowMap((prev) => ({ ...prev, [authorId]: nextStatus }))
+      dispatchFollowUpdated({
+        userId: authorId,
+        status: nextStatus,
+        prevStatus,
+        source: "reels-page",
+      })
     } catch {
-      setFollowMap((prev) => ({ ...prev, [authorId]: prevStatus }))
       toast.error(
-        isNone ? "Không thể theo dõi người dùng này." : "Không thể bỏ theo dõi."
+        prevStatus === "NONE" ? "Không thể theo dõi người dùng này." : "Không thể bỏ theo dõi."
       )
     } finally {
       setPendingFollow((prev) => ({ ...prev, [authorId]: false }))

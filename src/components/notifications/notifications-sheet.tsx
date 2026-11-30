@@ -10,7 +10,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet"
 import { Button } from "@/components/ui/button"
-import { Check, Heart, MessageCircle, UserPlus, X, Bell, Loader2 } from "lucide-react"
+import { Check, Heart, MessageCircle, UserPlus, Bell, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/hooks/use-auth"
 import { useNotifications } from "@/hooks/use-notifications"
@@ -24,7 +24,9 @@ import {
   dispatchFollowUpdated,
   formatFollowLabel,
   normalizeFollowStatus,
+  updateFollowRelation,
   type FollowRelationState,
+  type FollowUpdatedEventDetail,
 } from "@/lib/follow"
 import { TimeAgo } from "@/components/ui/time-ago"
 import type { FollowResponse } from "@/types/content.type"
@@ -33,6 +35,10 @@ import type { UserProfileResponse } from "@/types/user.type"
 
 interface NotificationsSheetProps {
   children: React.ReactNode
+}
+
+function getPendingActorId(item: NotificationResponse): string | undefined {
+  return item.targetType === "FOLLOW_REQUEST" ? item.actorId ?? item.targetId : undefined
 }
 
 function parseNotificationMessage(item: NotificationResponse): string {
@@ -57,7 +63,9 @@ function parseNotificationMessage(item: NotificationResponse): string {
     case "REPLY":
       return "đã trả lời bình luận của bạn."
     case "FOLLOW":
-      return "đã bắt đầu theo dõi bạn."
+      return item.targetType === "FOLLOW_REQUEST"
+        ? "đã gửi yêu cầu theo dõi bạn."
+        : "đã bắt đầu theo dõi bạn."
     case "MENTION":
       return "đã nhắc đến bạn trong một bài viết."
     case "MESSAGE":
@@ -71,108 +79,146 @@ function parseNotificationMessage(item: NotificationResponse): string {
 
 export function NotificationsSheet({ children }: NotificationsSheetProps) {
   const { user, isAuthenticated } = useAuth()
+  const userId = isAuthenticated ? user?.id : undefined
+
+  return (
+    <NotificationsSheetForAccount key={userId} userId={userId}>
+      {children}
+    </NotificationsSheetForAccount>
+  )
+}
+
+function NotificationsSheetForAccount({ children, userId }: NotificationsSheetProps & { userId?: string }) {
   const { openLoginModal } = useLoginModal()
   const { refreshUnreadCount } = useNotifications()
+  const mounted = useRef(false)
   const loadVersion = useRef(0)
   const reading = useRef(false)
+  const busyActions = useRef(new Set<string>())
+  const followVersions = useRef(new Map<string, number>())
+  const [busy, setBusy] = useState<ReadonlySet<string>>(busyActions.current)
   const [markingRead, setMarkingRead] = useState(false)
   const [open, setOpen] = useState(false)
   const [notifications, setNotifications] = useState<NotificationResponse[]>([])
   const [userProfileMap, setUserProfileMap] = useState<Record<string, UserProfileResponse>>({})
-  const [isLoading, setIsLoading] = useState(false)
-  const [pendingRequests, setPendingRequests] = useState<FollowResponse[]>([])
-  const [followedMap, setFollowedMap] = useState<Record<string, FollowRelationState>>({})
+  const [isLoading, setIsLoading] = useState(true)
+  const [pendingRequests, setPendingRequests] = useState<FollowResponse[] | null>(null)
+  const [requestsFailed, setRequestsFailed] = useState(false)
+  const [notificationsFailed, setNotificationsFailed] = useState(false)
+  const [followedMap, setFollowedMap] = useState<Partial<Record<string, FollowRelationState>>>({})
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      loadVersion.current++
+    }
+  }, [])
 
   const loadNotificationsData = useCallback(async () => {
-    if (!isAuthenticated) return
+    if (!userId || !mounted.current) return
     const version = ++loadVersion.current
     setIsLoading(true)
 
-    try {
-      const [notifRes, followReqRes] = await Promise.all([
-        notificationService.getNotifications(false, 0, 30),
-        contentService.getPendingFollowRequests(0, 20).catch(() => ({ content: [] })),
-      ])
+    const [notifResult, requestResult] = await Promise.allSettled([
+      notificationService.getNotifications(false, 0, 30),
+      contentService.getPendingFollowRequests(0, 20),
+    ])
+    if (version !== loadVersion.current) return
 
-      const notifs = (notifRes.content || []).map((n) => ({
-        ...n,
-        // Backend có thể trả key `read` thay vì `isRead`
-        isRead: n.isRead ?? n.read ?? false,
-      }))
-      const pending = followReqRes.content || []
+    const notifs = notifResult.status === "fulfilled"
+      ? (notifResult.value.content ?? []).map((item) => ({ ...item, isRead: item.isRead ?? item.read ?? false }))
+      : []
+    const pending = requestResult.status === "fulfilled" ? requestResult.value.content ?? [] : null
 
+    setNotifications(notifs)
+    setPendingRequests(pending)
+    setRequestsFailed(requestResult.status === "rejected")
+    setNotificationsFailed(notifResult.status === "rejected")
+    setIsLoading(false)
+
+    const userIds = new Set((pending ?? []).map((request) => request.followerId))
+    for (const item of notifs) {
+      const actorId = item.actorId ?? getPendingActorId(item)
+      if (actorId) userIds.add(actorId)
+    }
+    if (userIds.size > 0) {
+      void userService.getUsersBatch(Array.from(userIds)).then((profiles) => {
+        if (version !== loadVersion.current) return
+        setUserProfileMap(Object.fromEntries(profiles.map((profile) => [profile.id, profile])))
+      }).catch(() => {
+        // Use actor details from the notification when profile enrichment is unavailable.
+      })
+    }
+
+    const followActorIds = new Set<string>()
+    for (const item of notifs) {
+      if (item.type === "FOLLOW" && item.targetType !== "FOLLOW_REQUEST" && item.actorId && item.actorId !== userId) {
+        followActorIds.add(item.actorId)
+      }
+    }
+    if (!followActorIds.size) return
+
+    const actorIds = Array.from(followActorIds)
+    // A lookup started during or before a local mutation cannot overwrite that mutation.
+    const lookupVersions = new Map(
+      actorIds.filter((id) => !busyActions.current.has(`follow:${id}`))
+        .map((id) => [id, followVersions.current.get(id)] as const)
+    )
+    void contentService.getFollowStatuses(actorIds).catch(() => null).then((statuses) => {
       if (version !== loadVersion.current) return
-      setNotifications(notifs)
-      setPendingRequests(pending)
-
-      // Collect all user IDs to batch fetch profiles
-      const userIdsToFetch = new Set<string>()
-      notifs.forEach((n) => {
-        if (n.actorId) userIdsToFetch.add(n.actorId)
-      })
-      pending.forEach((p) => {
-        if (p.followerId) userIdsToFetch.add(p.followerId)
-      })
-
-      if (userIdsToFetch.size > 0) {
-        const profiles = await userService.getUsersBatch(Array.from(userIdsToFetch))
-        const pMap: Record<string, UserProfileResponse> = {}
-        profiles.forEach((p) => {
-          pMap[p.id] = p
-        })
-        setUserProfileMap((prev) => ({ ...prev, ...pMap }))
-      }
-
-      // Fetch follow status for all follow notifications so button reflects reality
-      const followActorIds = Array.from(
-        new Set(
-          notifs
-            .filter((n) => n.type === "FOLLOW" && n.actorId && n.actorId !== user?.id)
-            .map((n) => n.actorId!)
-        )
+      const currentIds = actorIds.filter((id) =>
+        lookupVersions.has(id) && lookupVersions.get(id) === followVersions.current.get(id)
       )
-
-      if (followActorIds.length > 0) {
-        try {
-          const statuses = await contentService.getFollowStatuses(followActorIds)
-          const fMap: Record<string, FollowRelationState> = {}
-          followActorIds.forEach((id) => {
-            fMap[id] = normalizeFollowStatus(statuses[id])
-          })
-          setFollowedMap((prev) => ({ ...prev, ...fMap }))
-        } catch {
-          // Ignore
+      setFollowedMap((previous) => {
+        const next = { ...previous }
+        for (const id of currentIds) {
+          if (statuses?.[id]) next[id] = normalizeFollowStatus(statuses[id])
+          else delete next[id]
         }
-      }
-    } catch {
-      // Ignore
-    } finally {
-      if (version === loadVersion.current) setIsLoading(false)
-    }
-  }, [isAuthenticated, user?.id])
+        return next
+      })
+    })
+  }, [userId])
 
   useEffect(() => {
-    if (open && isAuthenticated) {
-      loadNotificationsData()
+    if (!open || !userId) return
+    const refresh = () => void loadNotificationsData()
+    const syncFollow = (event: Event) => {
+      const detail = (event as CustomEvent<FollowUpdatedEventDetail>).detail
+      if (!detail?.userId || (detail.viewerId && detail.viewerId !== userId)) return
+      if (busyActions.current.has(`follow:${detail.userId}`)) return
+      followVersions.current.set(detail.userId, (followVersions.current.get(detail.userId) ?? 0) + 1)
+      setFollowedMap((prev) => ({ ...prev, [detail.userId]: detail.status }))
     }
-  }, [open, isAuthenticated, loadNotificationsData])
-
-  // Listen to WebSocket notification events
-  useEffect(() => {
-    const handleNewNotification = () => {
-      loadNotificationsData()
-    }
-    window.addEventListener("snapgram:notification-received", handleNewNotification)
+    refresh()
+    window.addEventListener("snapgram:notification-received", refresh)
+    window.addEventListener("snapgram:follow-updated", syncFollow)
     return () => {
-      window.removeEventListener("snapgram:notification-received", handleNewNotification)
+      loadVersion.current++
+      window.removeEventListener("snapgram:notification-received", refresh)
+      window.removeEventListener("snapgram:follow-updated", syncFollow)
     }
-  }, [loadNotificationsData])
+  }, [open, userId, loadNotificationsData])
+
+  const startAction = (key: string) => {
+    if (busyActions.current.has(key)) return false
+    busyActions.current.add(key)
+    setBusy(new Set(busyActions.current))
+    return true
+  }
+
+  const endAction = (key: string) => {
+    busyActions.current.delete(key)
+    if (mounted.current) setBusy(new Set(busyActions.current))
+  }
 
   const handleOpenChange = (nextOpen: boolean) => {
-    if (nextOpen && !isAuthenticated) {
+    if (nextOpen && !userId) {
       openLoginModal()
       return
     }
+    if (nextOpen) setIsLoading(true)
     setOpen(nextOpen)
   }
 
@@ -183,16 +229,19 @@ export function NotificationsSheet({ children }: NotificationsSheetProps) {
     try {
       if (item) await notificationService.markAsRead(item.id)
       else await notificationService.markAllAsRead()
+      if (!mounted.current) return
       setNotifications((prev) => prev.map((n) => !item || n.id === item.id ? { ...n, isRead: true } : n))
       if (!item) toast.success("Đã đánh dấu tất cả là đã đọc.")
     } catch (err) {
-      toast.error(getErrorMessage(err, "Không thể đánh dấu đã đọc."))
+      if (mounted.current) toast.error(getErrorMessage(err, "Không thể đánh dấu đã đọc."))
     } finally {
-      // Read from the server again: an incoming notification may have arrived during the write.
-      void refreshUnreadCount()
-      void loadNotificationsData()
       reading.current = false
-      setMarkingRead(false)
+      if (mounted.current) {
+        // Read from the server again: a notification may have arrived during the write.
+        void refreshUnreadCount()
+        void loadNotificationsData()
+        setMarkingRead(false)
+      }
     }
   }
 
@@ -201,25 +250,64 @@ export function NotificationsSheet({ children }: NotificationsSheetProps) {
     setOpen(false)
   }
 
-  const handleAcceptRequest = async (followId: string) => {
+  const handleRequest = async (followId: string, action: "accept" | "reject") => {
+    const key = `request:${followId}`
+    if (isLoading || !startAction(key)) return
+    const accepting = action === "accept"
     try {
-      await contentService.acceptFollowRequest(followId)
-      setPendingRequests((prev) => prev.filter((r) => r.id !== followId))
-      toast.success("Đã chấp nhận yêu cầu theo dõi!")
+      if (accepting) await contentService.acceptFollowRequest(followId)
+      else await contentService.rejectFollowRequest(followId)
+      if (!mounted.current) return
+      setPendingRequests((prev) => prev?.filter((request) => request.id !== followId) ?? null)
+      toast.success(accepting ? "Đã chấp nhận yêu cầu theo dõi!" : "Đã từ chối yêu cầu theo dõi.")
     } catch (err) {
-      toast.error(getErrorMessage(err, "Không thể chấp nhận yêu cầu."))
+      if (mounted.current) {
+        toast.error(getErrorMessage(err, accepting ? "Không thể chấp nhận yêu cầu." : "Không thể từ chối yêu cầu."))
+      }
+    } finally {
+      try {
+        if (mounted.current) {
+          void refreshUnreadCount()
+          await loadNotificationsData()
+        }
+      } finally {
+        endAction(key)
+      }
     }
   }
 
-  const handleRejectRequest = async (followId: string) => {
+  const handleFollowBack = async (actorId: string, username: string, prevStatus: FollowRelationState) => {
+    const key = `follow:${actorId}`
+    if (isLoading || !startAction(key)) return
+    followVersions.current.set(actorId, (followVersions.current.get(actorId) ?? 0) + 1)
     try {
-      await contentService.rejectFollowRequest(followId)
-      setPendingRequests((prev) => prev.filter((r) => r.id !== followId))
-      toast.success("Đã từ chối yêu cầu theo dõi.")
+      const status = await updateFollowRelation(actorId, prevStatus)
+      if (!mounted.current) return
+      setFollowedMap((prev) => ({ ...prev, [actorId]: status }))
+      if (status === prevStatus) return
+      dispatchFollowUpdated({ userId: actorId, viewerId: userId, username, status, prevStatus, source: "notifications" })
+      if (status === "PENDING") toast.info(`Đã gửi yêu cầu theo dõi @${username}`)
+      else if (status === "FOLLOWING") toast.success(`Đã theo dõi @${username}`)
+      else if (prevStatus === "PENDING") toast.info(`Đã hủy yêu cầu theo dõi @${username}`)
+      else toast.success(`Đã hủy theo dõi @${username}`)
     } catch (err) {
-      toast.error(getErrorMessage(err, "Không thể từ chối yêu cầu."))
+      if (mounted.current) {
+        toast.error(getErrorMessage(err, "Thao tác thất bại."))
+        void loadNotificationsData()
+      }
+    } finally {
+      endAction(key)
     }
   }
+
+  const pendingActorIds = new Set(pendingRequests?.map((request) => request.followerId))
+  const pendingNotices = new Map<string, NotificationResponse>()
+  const activityNotifications = notifications.filter((item) => {
+    const actorId = getPendingActorId(item)
+    if (!actorId || !pendingActorIds.has(actorId)) return true
+    if (!pendingNotices.has(actorId)) pendingNotices.set(actorId, item)
+    return false
+  })
 
   return (
     <Sheet open={open} onOpenChange={handleOpenChange}>
@@ -241,78 +329,99 @@ export function NotificationsSheet({ children }: NotificationsSheetProps) {
         </SheetHeader>
 
         <div className="flex-1 overflow-y-auto divide-y divide-border/40">
-          {/* Pending Follow Requests Section */}
-          {pendingRequests.length > 0 && (
-            <div className="p-4 bg-muted/30 space-y-3">
-              <h5 className="text-xs font-bold text-foreground">
+          {pendingRequests && pendingRequests.length > 0 && (
+            <section className="space-y-2 bg-muted/30 px-4 py-3">
+              <h2 className="text-xs font-bold text-foreground">
                 Yêu cầu theo dõi ({pendingRequests.length})
-              </h5>
-              <div className="space-y-2.5">
-                {pendingRequests.map((req) => {
-                  const followerProfile = userProfileMap[req.followerId]
-                  const username = followerProfile?.username || req.followerId
-                  const avatar = resolveStorageUrl(followerProfile?.avatarUrl)
+              </h2>
+              <ul className="divide-y divide-border/60">
+                {pendingRequests.map((request) => {
+                  const profile = userProfileMap[request.followerId]
+                  const notice = pendingNotices.get(request.followerId)
+                  const username = profile?.username || notice?.actorUsername
+                  const name = username ? `@${username}`
+                    : profile?.displayName || notice?.actorDisplayName || "Người dùng Snapgram"
+                  const avatar = resolveStorageUrl(profile?.avatarUrl || notice?.actorAvatarUrl)
+                  const disabled = isLoading || busy.has(`request:${request.id}`)
+                  const details = (
+                    <>
+                      <img
+                        src={avatar}
+                        alt=""
+                        className="h-9 w-9 shrink-0 rounded-full border border-border object-cover"
+                      />
+                      <span className="min-w-0 text-xs [overflow-wrap:anywhere]">
+                        <span className="block font-semibold">{name}</span>
+                        <span className="block text-muted-foreground">muốn theo dõi bạn</span>
+                        <TimeAgo
+                          date={request.createdAt ?? notice?.createdAt}
+                          className="block text-[11px] text-muted-foreground"
+                        />
+                      </span>
+                    </>
+                  )
 
                   return (
-                    <div
-                      key={req.id}
-                      className="flex items-center justify-between gap-2"
-                    >
-                      <Link
-                        href={`/u/${username}`}
-                        onClick={() => setOpen(false)}
-                        className="flex items-center gap-2.5 min-w-0"
-                      >
-                        <img
-                          src={avatar}
-                          alt={username}
-                          className="w-9 h-9 rounded-full object-cover border border-border"
-                        />
-                        <div className="text-xs min-w-0">
-                          <p className="font-semibold truncate">@{username}</p>
-                          <p className="text-[11px] text-muted-foreground">
-                            muốn theo dõi bạn
-                          </p>
-                        </div>
-                      </Link>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
+                    <li key={request.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
+                      {username ? (
+                        <Link
+                          href={`/u/${username}`}
+                          onClick={() => setOpen(false)}
+                          className="flex min-w-[8.5rem] flex-1 items-center gap-2.5 hover:underline"
+                        >
+                          {details}
+                        </Link>
+                      ) : (
+                        <div className="flex min-w-[8.5rem] flex-1 items-center gap-2.5">{details}</div>
+                      )}
+                      <div className="ml-auto flex flex-wrap gap-1.5">
                         <Button
                           type="button"
                           size="sm"
-                          onClick={() => handleAcceptRequest(req.id)}
-                          className="h-7 px-2.5 text-xs gap-1"
+                          disabled={disabled}
+                          onClick={() => void handleRequest(request.id, "accept")}
+                          className="h-8 px-2.5 text-xs"
                         >
-                          <Check className="w-3 h-3" />
-                          Xác nhận
+                          Chấp nhận
                         </Button>
                         <Button
                           type="button"
                           size="sm"
                           variant="outline"
-                          onClick={() => handleRejectRequest(req.id)}
-                          className="h-7 px-2 text-xs"
+                          disabled={disabled}
+                          onClick={() => void handleRequest(request.id, "reject")}
+                          className="h-8 px-2.5 text-xs"
                         >
-                          <X className="w-3 h-3" />
+                          Từ chối
                         </Button>
                       </div>
-                    </div>
+                    </li>
                   )
                 })}
+              </ul>
+            </section>
+          )}
+
+          {!isLoading && (requestsFailed || notificationsFailed) && (
+            <div className="flex items-center justify-between gap-3 px-5 py-3">
+              <div className="text-xs text-muted-foreground" role="status">
+                {requestsFailed && <p>Không thể tải yêu cầu theo dõi.</p>}
+                {notificationsFailed && <p>Không thể tải thông báo.</p>}
               </div>
+              <Button type="button" size="sm" variant="outline" onClick={() => void loadNotificationsData()}>
+                Thử lại
+              </Button>
             </div>
           )}
 
-          {/* Loading Indicator */}
-          {isLoading && notifications.length === 0 && (
-            <div className="flex flex-col items-center justify-center p-8 text-muted-foreground gap-2">
-              <Loader2 className="w-6 h-6 animate-spin text-primary" />
+          {isLoading && activityNotifications.length === 0 && !pendingRequests?.length && (
+            <div className="flex flex-col items-center justify-center p-8 text-muted-foreground gap-2" role="status">
+              <Loader2 className="h-6 w-6 animate-spin text-primary" aria-hidden="true" />
               <span className="text-xs">Đang tải thông báo...</span>
             </div>
           )}
 
-          {/* Empty Notifications State */}
-          {!isLoading && notifications.length === 0 && pendingRequests.length === 0 && (
+          {!isLoading && !requestsFailed && !notificationsFailed && activityNotifications.length === 0 && pendingRequests?.length === 0 && (
             <div className="flex flex-col items-center justify-center p-12 text-center text-muted-foreground gap-3">
               <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center">
                 <Bell className="w-6 h-6 text-muted-foreground/60" />
@@ -326,12 +435,15 @@ export function NotificationsSheet({ children }: NotificationsSheetProps) {
             </div>
           )}
 
-          {/* Activity Notifications */}
-          {notifications.map((item) => {
-            const actorProfile = item.actorId ? userProfileMap[item.actorId] : null
-            const username = actorProfile?.username || item.actorId || "Snapgram"
-            const avatar = resolveStorageUrl(actorProfile?.avatarUrl)
+          {activityNotifications.map((item) => {
+            const actorId = item.actorId ?? getPendingActorId(item)
+            const actorProfile = actorId ? userProfileMap[actorId] : null
+            const username = actorProfile?.username || item.actorUsername || actorId || "Snapgram"
+            const avatar = resolveStorageUrl(actorProfile?.avatarUrl || item.actorAvatarUrl)
             const message = parseNotificationMessage(item)
+            const followStatus = item.type === "FOLLOW" && item.targetType !== "FOLLOW_REQUEST" && actorId && actorId !== userId
+              ? followedMap[actorId]
+              : undefined
             const targetPostId =
               item.targetType === "POST" || item.targetType === "COMMENT"
                 ? item.targetId
@@ -389,69 +501,16 @@ export function NotificationsSheet({ children }: NotificationsSheetProps) {
                   </div>
                 </div>
 
-                {item.type === "FOLLOW" && item.targetType !== "FOLLOW_REQUEST" && item.actorId && item.actorId !== user?.id ? (
+                {actorId && followStatus !== undefined ? (
                   <Button
                     type="button"
                     size="sm"
-                    variant={(followedMap[item.actorId] ?? "NONE") !== "NONE" ? "secondary" : "default"}
-                    onClick={async () => {
-                      const prevStatus: FollowRelationState = followedMap[item.actorId!] ?? "NONE"
-                      const isNone = prevStatus === "NONE"
-                      setFollowedMap((prev) => ({ ...prev, [item.actorId!]: isNone ? "FOLLOWING" : "NONE" }))
-                      try {
-                        if (isNone) {
-                          const res = await contentService.followUser(item.actorId!)
-                          const nextStatus: FollowRelationState =
-                            res.status === "PENDING" ? "PENDING" : "FOLLOWING"
-                          setFollowedMap((prev) => ({ ...prev, [item.actorId!]: nextStatus }))
-                          if (nextStatus === "PENDING") {
-                            toast.info(`Đã gửi yêu cầu theo dõi @${username}`)
-                          } else {
-                            toast.success(`Đã theo dõi @${username}`)
-                          }
-                          dispatchFollowUpdated({
-                            userId: item.actorId!,
-                            username,
-                            status: nextStatus,
-                            prevStatus,
-                            source: "notifications",
-                          })
-                        } else {
-                          await contentService.unfollowUser(item.actorId!)
-                          setFollowedMap((prev) => ({ ...prev, [item.actorId!]: "NONE" }))
-                          if (prevStatus === "PENDING") {
-                            toast.info(`Đã hủy yêu cầu theo dõi @${username}`)
-                          } else {
-                            toast.success(`Đã hủy theo dõi @${username}`)
-                          }
-                          dispatchFollowUpdated({
-                            userId: item.actorId!,
-                            username,
-                            status: "NONE",
-                            prevStatus,
-                            source: "notifications",
-                          })
-                        }
-                      } catch (err: any) {
-                        const status = err?.response?.status
-                        const msg = err?.response?.data?.message || ""
-                        if (isNone && (status === 409 || msg.includes("Already following"))) {
-                          try {
-                            const actual = await contentService.getFollowStatus(item.actorId!)
-                            const synced = normalizeFollowStatus(actual)
-                            setFollowedMap((prev) => ({ ...prev, [item.actorId!]: synced }))
-                          } catch {
-                            setFollowedMap((prev) => ({ ...prev, [item.actorId!]: prevStatus }))
-                          }
-                        } else {
-                          setFollowedMap((prev) => ({ ...prev, [item.actorId!]: prevStatus }))
-                          toast.error(getErrorMessage(err, "Thao tác thất bại."))
-                        }
-                      }
-                    }}
+                    variant={followStatus === "NONE" ? "default" : "secondary"}
+                    disabled={isLoading || busy.has(`follow:${actorId}`)}
+                    onClick={() => void handleFollowBack(actorId, username, followStatus)}
                     className="h-7 text-xs px-2.5 shrink-0"
                   >
-                    {formatFollowLabel(followedMap[item.actorId] ?? "NONE", "Theo dõi lại")}
+                    {formatFollowLabel(followStatus, "Theo dõi lại")}
                   </Button>
                 ) : targetPostId ? (
                   <Link

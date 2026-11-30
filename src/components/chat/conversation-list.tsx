@@ -203,7 +203,7 @@ export function ConversationList({ activeId, onSelect }: ConversationListProps) 
             <MessageCircle className="w-4 h-4 text-primary shrink-0" />
             <span className="text-sm font-semibold">{user?.username || "Tin nhắn"}</span>
             {totalUnread > 0 && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-primary text-primary-foreground font-semibold">
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-600 text-white font-semibold">
                 {totalUnread > 99 ? "99+" : totalUnread}
               </span>
             )}
@@ -349,7 +349,7 @@ export function ConversationList({ activeId, onSelect }: ConversationListProps) 
                           : conversation.lastMessage?.content || "Bắt đầu cuộc trò chuyện…"}
                       </p>
                       {conversation.unreadCount > 0 && (
-                        <span className="shrink-0 min-w-[16px] h-4 px-1 rounded-full bg-primary text-primary-foreground text-[9px] font-bold flex items-center justify-center">
+                        <span className="shrink-0 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white text-[9px] font-bold flex items-center justify-center">
                           {conversation.unreadCount > 99 ? "99+" : conversation.unreadCount}
                         </span>
                       )}
