@@ -93,7 +93,7 @@ function PaymentResultContent({
     : !orderId
       ? "Không tìm thấy mã đơn hàng trong đường dẫn thanh toán."
       : isPaypalReturn && !token
-        ? "Không tìm thấy mã xác nhận PayPal. Hãy quay lại trang thanh toán để tạo giao dịch thử mới."
+        ? "Không tìm thấy mã xác nhận PayPal. Hãy quay lại trang thanh toán để tạo đơn mới."
         : null
 
   const { user, isAuthenticated, isLoading: authLoading, refreshUser } = auth
@@ -105,7 +105,6 @@ function PaymentResultContent({
 
   const captureRef = useRef<Promise<PaymentOrderResponse> | null>(null)
   const refreshedRef = useRef(false)
-  const isSandbox = isPaypalReturn || order?.testMode === true
 
   useEffect(() => {
     if (authLoading || !isAuthenticated || !orderId || isPaypalCancelled || invalidReturn) return
@@ -120,13 +119,13 @@ function PaymentResultContent({
         let data = await paymentService.getOrder(orderId)
         if (cancelled) return
 
-        if (isPaypalReturn && (data.provider !== "PAYPAL" || data.testMode !== true)) {
-          throw new Error("Đơn hàng này không phải giao dịch PayPal Sandbox.")
+        if (isPaypalReturn && data.provider !== "PAYPAL") {
+          throw new Error("Đơn hàng này không phải giao dịch PayPal.")
         }
 
         // Capture also reconciles locally failed or expired PayPal orders.
         if (firstCheck && isPaypalReturn && token && data.status !== "SUCCESS" && data.status !== "REFUNDED") {
-          fallbackError = "Không thể xác nhận thanh toán PayPal Sandbox. Vui lòng thử lại."
+          fallbackError = "Không thể xác nhận thanh toán PayPal. Vui lòng thử lại."
           captureRef.current ??= paymentService.capturePaypal(orderId, token).catch((err) => {
             captureRef.current = null
             throw err
@@ -138,7 +137,7 @@ function PaymentResultContent({
         setOrder(data)
         setError(null)
         setIsChecking(false)
-        if (data.status === "SUCCESS" && !isPaypalReturn && !data.testMode && !refreshedRef.current) {
+        if (data.status === "SUCCESS" && !refreshedRef.current) {
           refreshedRef.current = true
           void refreshUser()
         }
@@ -167,7 +166,7 @@ function PaymentResultContent({
 
   // Sau khi đơn SUCCESS, auth-service có thể cần thêm vài giây để cấp Blue Tick qua Kafka.
   useEffect(() => {
-    if (!isAuthenticated || isSandbox || order?.status !== "SUCCESS" || user?.verified) return
+    if (!isAuthenticated || order?.status !== "SUCCESS" || user?.verified) return
     let attempts = 0
     const timer = setInterval(async () => {
       attempts += 1
@@ -175,7 +174,7 @@ function PaymentResultContent({
       if (attempts >= 3) clearInterval(timer)
     }, 3000)
     return () => clearInterval(timer)
-  }, [isAuthenticated, isSandbox, order?.status, refreshUser, user?.verified])
+  }, [isAuthenticated, order?.status, refreshUser, user?.verified])
 
   const retry = () => {
     captureRef.current = null
@@ -222,14 +221,14 @@ function PaymentResultContent({
   const resultError = invalidReturn || error
   const isSuccess = !isLoading && !resultError && status === "SUCCESS"
   const isPending = status === "PENDING" && !resultError
-  const checkoutLabel = isSandbox ? "Về trang thanh toán" : "Về trang mua tích xanh"
+  const checkoutLabel = "Về trang mua tích xanh"
   const providerName = order && formatPaymentProvider(order.provider, order.testMode)
 
   let title = "Thanh toán thất bại"
   let description = "Giao dịch không thành công. Bạn có thể thử lại."
   if (isPaypalCancelled) {
-    title = "Bạn đã hủy thanh toán PayPal Sandbox"
-    description = "Bạn có thể quay lại trang thanh toán để bắt đầu giao dịch thử nghiệm mới."
+    title = "Bạn đã hủy thanh toán PayPal"
+    description = "Bạn có thể quay lại trang thanh toán để tạo đơn mới."
   } else if (isLoading) {
     title = "Đang xác nhận thanh toán..."
     description = "Vui lòng không đóng trang khi hệ thống đang kiểm tra trạng thái đơn."
@@ -237,12 +236,10 @@ function PaymentResultContent({
     title = "Không thể xác minh đơn hàng"
     description = resultError
   } else if (isSuccess) {
-    title = isSandbox ? "Thanh toán thử nghiệm thành công" : "Thanh toán thành công"
-    description = isSandbox
-      ? "Giao dịch Sandbox đã được xác nhận. Không thu tiền thật hay cấp tích xanh."
-      : user?.verified
-        ? `Blue Tick đã được kích hoạt${expiry ? `, hiệu lực đến ${expiry}` : ""}.`
-        : "Thanh toán đã được xác nhận. Blue Tick đang được kích hoạt cho tài khoản của bạn..."
+    title = "Thanh toán thành công"
+    description = user?.verified
+      ? `Blue Tick đã được kích hoạt${expiry ? `, hiệu lực đến ${expiry}` : ""}.`
+      : "Thanh toán đã được xác nhận. Blue Tick đang được kích hoạt cho tài khoản của bạn..."
   } else if (isPending) {
     title = pollExhausted ? "Chưa nhận được xác nhận" : "Đang xác nhận thanh toán..."
     description = pollExhausted
@@ -260,7 +257,7 @@ function PaymentResultContent({
   }
 
   return (
-    <PageFrame title={isSandbox ? "Kết quả thanh toán · Sandbox" : "Kết quả thanh toán"}>
+    <PageFrame title="Kết quả thanh toán">
       <div className="text-center space-y-4">
         {isLoading ? (
           <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-sky-500/15">
@@ -277,7 +274,7 @@ function PaymentResultContent({
           <p className="text-sm leading-relaxed text-muted-foreground">{description}</p>
         </div>
 
-        {isSuccess && !isSandbox && (
+        {isSuccess && (
           <div className="flex items-center justify-center gap-1.5 rounded-xl bg-sky-500/10 px-3 py-2 text-xs font-semibold text-sky-600 dark:text-sky-400">
             {user?.verified ? (
               <VerifiedBadge verified size={15} />
@@ -336,7 +333,7 @@ function PaymentResultContent({
         )}
 
         <div className="flex flex-col gap-2 pt-1">
-          {isSuccess && !isSandbox ? (
+          {isSuccess ? (
             <>
               <Button asChild className="w-full h-11 rounded-xl">
                 <Link href="/profile">Xem hồ sơ</Link>

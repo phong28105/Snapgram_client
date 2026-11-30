@@ -24,7 +24,7 @@ import { useAuth } from "@/hooks/use-auth"
 import { useLoginModal } from "@/components/providers/login-modal-provider"
 import { paymentService } from "@/services/payment.service"
 import { getErrorMessage } from "@/lib/api"
-import { formatPaymentAmount, formatPaymentProvider, isPaypalSandboxUrl } from "@/lib/payment"
+import { formatPaymentAmount, formatPaymentProvider, isPaypalApprovalUrl } from "@/lib/payment"
 import { BLUE_TICK_BENEFITS, BLUE_TICK_PRODUCT, formatBlueTickExpiry } from "@/lib/verified"
 import type {
   PaymentOrderResponse,
@@ -50,8 +50,8 @@ const PROVIDERS: { id: PaymentProvider; name: string; description: string; badge
   },
   {
     id: "PAYPAL",
-    name: "PayPal Sandbox",
-    description: "Thanh toán thử nghiệm bằng USD",
+    name: "PayPal",
+    description: "Thanh toán quốc tế bằng USD",
     badgeClass: "bg-blue-800",
     mark: "PP",
   },
@@ -169,8 +169,8 @@ export default function VerifiedPage() {
       if (!res.paymentUrl) {
         throw new Error("Không nhận được đường dẫn thanh toán từ máy chủ.")
       }
-      if (isPaypal && !isPaypalSandboxUrl(res.paymentUrl)) {
-        throw new Error("Đường dẫn thanh toán PayPal Sandbox không hợp lệ.")
+      if (isPaypal && !isPaypalApprovalUrl(res.paymentUrl, res.testMode === true)) {
+        throw new Error("Đường dẫn thanh toán PayPal không hợp lệ.")
       }
       window.location.assign(res.paymentUrl)
     } catch (err) {
@@ -287,9 +287,7 @@ export default function VerifiedPage() {
                   {price}
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  {isPaypal
-                    ? "Giao dịch thử nghiệm · Không thu tiền thật"
-                    : `/ ${BLUE_TICK_PRODUCT.durationDays} ngày · gia hạn cộng dồn`}
+                  {`/ ${BLUE_TICK_PRODUCT.durationDays} ngày · gia hạn cộng dồn`}
                 </p>
               </div>
               <IconRosetteDiscountCheckFilled size={38} className="text-sky-500 shrink-0" />
@@ -349,8 +347,12 @@ export default function VerifiedPage() {
               ) : (
                 <>
                   {isPaypal
-                    ? "Thanh toán thử với PayPal Sandbox"
-                    : isActive ? "Gia hạn thêm 30 ngày" : "Mua tích xanh"}
+                    ? isActive
+                      ? "Gia hạn thêm 30 ngày với PayPal"
+                      : "Mua tích xanh với PayPal"
+                    : isActive
+                      ? "Gia hạn thêm 30 ngày"
+                      : "Mua tích xanh"}
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
@@ -360,14 +362,12 @@ export default function VerifiedPage() {
               <p className="flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                 {isPaypal
-                  ? "Chỉ dùng tài khoản thử nghiệm PayPal Sandbox."
+                  ? "Thanh toán an toàn qua cổng PayPal (USD)."
                   : "Thanh toán an toàn qua cổng MoMo / VNPAY."}
               </p>
               <p className="flex items-center gap-1.5">
                 <CreditCard className="w-3.5 h-3.5 shrink-0" />
-                {isPaypal
-                  ? "Giao dịch thử nghiệm không cấp hoặc gia hạn tích xanh."
-                  : "Blue Tick kích hoạt sau khi thanh toán được xác nhận."}
+                Blue Tick kích hoạt sau khi thanh toán được xác nhận.
               </p>
             </div>
           </div>

@@ -4,6 +4,7 @@ export interface PaypalOptionsResponse {
   enabled: boolean
   amount: number
   currency: "USD"
+  testMode?: boolean
 }
 
 export type PaymentStatus =
@@ -19,6 +20,8 @@ export interface CreatePaymentResponse {
   paymentUrl: string
   status: PaymentStatus
   expiresAt: string
+  provider?: PaymentProvider
+  testMode?: boolean
 }
 
 export interface PaymentOrderResponse {
@@ -29,6 +32,8 @@ export interface PaymentOrderResponse {
   currency: string
   provider?: PaymentProvider
   testMode?: boolean
+  needsManualReview?: boolean
+  reviewNote?: string | null
   status: PaymentStatus
   createdAt: string
   expiresAt: string
