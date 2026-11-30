@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useCallback, useEffect, useState } from "react"
+import React, { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import {
   Sheet,
@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Check, Heart, MessageCircle, UserPlus, X, Bell, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/hooks/use-auth"
+import { useNotifications } from "@/hooks/use-notifications"
 import { useLoginModal } from "@/components/providers/login-modal-provider"
 import { contentService } from "@/services/content.service"
 import { notificationService } from "@/services/notification.service"
@@ -65,6 +66,10 @@ function parseNotificationMessage(item: NotificationResponse): string {
 export function NotificationsSheet({ children }: NotificationsSheetProps) {
   const { user, isAuthenticated } = useAuth()
   const { openLoginModal } = useLoginModal()
+  const { refreshUnreadCount } = useNotifications()
+  const loadVersion = useRef(0)
+  const reading = useRef(false)
+  const [markingRead, setMarkingRead] = useState(false)
   const [open, setOpen] = useState(false)
   const [notifications, setNotifications] = useState<NotificationResponse[]>([])
   const [userProfileMap, setUserProfileMap] = useState<Record<string, UserProfileResponse>>({})
@@ -74,6 +79,7 @@ export function NotificationsSheet({ children }: NotificationsSheetProps) {
 
   const loadNotificationsData = useCallback(async () => {
     if (!isAuthenticated) return
+    const version = ++loadVersion.current
     setIsLoading(true)
 
     try {
@@ -89,6 +95,7 @@ export function NotificationsSheet({ children }: NotificationsSheetProps) {
       }))
       const pending = followReqRes.content || []
 
+      if (version !== loadVersion.current) return
       setNotifications(notifs)
       setPendingRequests(pending)
 
@@ -143,7 +150,7 @@ export function NotificationsSheet({ children }: NotificationsSheetProps) {
     } catch {
       // Ignore
     } finally {
-      setIsLoading(false)
+      if (version === loadVersion.current) setIsLoading(false)
     }
   }, [isAuthenticated, user?.id])
 
@@ -172,23 +179,28 @@ export function NotificationsSheet({ children }: NotificationsSheetProps) {
     setOpen(nextOpen)
   }
 
-  const markAllRead = async () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })))
+  const markRead = async (item?: NotificationResponse) => {
+    if (item?.isRead || reading.current) return
+    reading.current = true
+    setMarkingRead(true)
     try {
-      await notificationService.markAllAsRead()
-      toast.success("Đã đánh dấu tất cả là đã đọc.")
-    } catch {
-      // Ignored
+      if (item) await notificationService.markAsRead(item.id)
+      else await notificationService.markAllAsRead()
+      setNotifications((prev) => prev.map((n) => !item || n.id === item.id ? { ...n, isRead: true } : n))
+      if (!item) toast.success("Đã đánh dấu tất cả là đã đọc.")
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Không thể đánh dấu đã đọc."))
+    } finally {
+      // Read from the server again: an incoming notification may have arrived during the write.
+      void refreshUnreadCount()
+      void loadNotificationsData()
+      reading.current = false
+      setMarkingRead(false)
     }
   }
 
-  const handleNotificationClick = async (item: NotificationResponse) => {
-    if (!item.isRead) {
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n))
-      )
-      notificationService.markAsRead(item.id).catch(() => {})
-    }
+  const handleNotificationClick = (item: NotificationResponse) => {
+    void markRead(item)
     setOpen(false)
   }
 
@@ -223,7 +235,8 @@ export function NotificationsSheet({ children }: NotificationsSheetProps) {
           <SheetTitle className="text-base font-bold">Thông báo</SheetTitle>
           <button
             type="button"
-            onClick={markAllRead}
+            disabled={markingRead}
+            onClick={() => void markRead()}
             className="text-xs font-semibold text-primary hover:underline mr-6 cursor-pointer"
           >
             Đánh dấu đã đọc
@@ -420,6 +433,13 @@ export function NotificationsSheet({ children }: NotificationsSheetProps) {
                     Xem bài viết
                   </Link>
                 ) : null}
+                {!item.isRead && (
+                  <button type="button" disabled={markingRead} onClick={() => void markRead(item)}
+                    className="shrink-0 rounded p-1.5 hover:bg-muted disabled:opacity-50"
+                    aria-label="Đánh dấu thông báo này là đã đọc" title="Đánh dấu đã đọc">
+                    <Check className="h-4 w-4" />
+                  </button>
+                )}
               </div>
             )
           })}

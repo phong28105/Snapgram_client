@@ -2,14 +2,15 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
-import { ArrowLeft, Loader2, Send, Trash2 } from "lucide-react"
+import { ArrowLeft, Loader2, RotateCcw, X } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/hooks/use-auth"
 import { useChat } from "@/hooks/use-chat"
 import { chatService } from "@/services/chat.service"
 import { useMediaUpload } from "@/hooks/use-media-upload"
 import { UploadProgressCard } from "@/components/ui/upload-progress-card"
-import { MediaPicker, type PickedMedia } from "@/components/ui/media-picker"
+import type { PickedMedia } from "@/components/ui/media-picker"
+import { ChatComposer } from "@/components/chat/chat-composer"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { getErrorMessage } from "@/lib/api"
 import { resolveStorageUrl } from "@/lib/media"
@@ -36,6 +37,7 @@ const NEAR_BOTTOM_PX = 140
 function upsertMessage(list: ChatMessage[], incoming: ChatMessage): ChatMessage[] {
   const byId = list.findIndex((m) => m.id === incoming.id)
   if (byId >= 0) {
+    if (list[byId].recalled) return list
     const next = [...list]
     next[byId] = { ...incoming, status: "sent" }
     return next
@@ -45,7 +47,9 @@ function upsertMessage(list: ChatMessage[], incoming: ChatMessage): ChatMessage[
     (m) =>
       m.status === "sending" &&
       m.senderId === incoming.senderId &&
-      m.content === incoming.content
+      m.type === incoming.type &&
+      (m.mediaUrl ?? null) === (incoming.mediaUrl ?? null) &&
+      (m.content || null) === (incoming.content || null)
   )
   if (pendingIndex >= 0) {
     const next = [...list]
@@ -56,9 +60,13 @@ function upsertMessage(list: ChatMessage[], incoming: ChatMessage): ChatMessage[
   return [...list, { ...incoming, status: "sent" }]
 }
 
-export function ChatThread({ conversationId, onBack, backAlwaysVisible = false }: ChatThreadProps) {
+export function ChatThread(props: ChatThreadProps) {
+  return <ChatThreadSession key={props.conversationId} {...props} />
+}
+
+function ChatThreadSession({ conversationId, onBack, backAlwaysVisible = false }: ChatThreadProps) {
   const { user } = useAuth()
-  const { lastEvent, typingByConversation, sendTyping, setActiveConversationId, refreshUnread } =
+  const { lastEvent, typingByConversation, sendTyping, registerActiveConversation, refreshUnread, recalledIds, noteRecall, reconnectVersion } =
     useChat()
 
   const [conversation, setConversation] = useState<ChatConversation | null>(null)
@@ -67,10 +75,14 @@ export function ChatThread({ conversationId, onBack, backAlwaysVisible = false }
   const [isLoadingMore, setIsLoadingMore] = useState(false)
   const [hasMore, setHasMore] = useState(false)
   const [nextCursor, setNextCursor] = useState<string | undefined>(undefined)
-  const [input, setInput] = useState("")
+
   const [isSending, setIsSending] = useState(false)
   const { uploading, upload } = useMediaUpload()
   const isUploading = Boolean(uploading)
+  const sendingRef = useRef(false)
+  const mountedRef = useRef(false)
+  const loadGeneration = useRef(0)
+  const pendingRecalls = useRef(new Set<string>())
 
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
@@ -95,10 +107,18 @@ export function ChatThread({ conversationId, onBack, backAlwaysVisible = false }
   const partnerAvatar = resolveStorageUrl(partner?.avatarUrl)
 
   /** Đánh dấu đang mở hội thoại này để provider không tăng badge. */
+  useEffect(() => registerActiveConversation(conversationId), [conversationId, registerActiveConversation])
+
   useEffect(() => {
-    setActiveConversationId(conversationId)
-    return () => setActiveConversationId(null)
-  }, [conversationId, setActiveConversationId])
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (typingTimerRef.current) {
+        clearTimeout(typingTimerRef.current)
+        sendTyping(conversationId, false)
+      }
+    }
+  }, [conversationId, sendTyping])
 
   const markRead = useCallback(
     async (lastMessageId?: string) => {
@@ -113,7 +133,9 @@ export function ChatThread({ conversationId, onBack, backAlwaysVisible = false }
   )
 
   const loadAll = useCallback(async () => {
+    const generation = ++loadGeneration.current
     setIsLoading(true)
+    setIsLoadingMore(false)
     hasInitialScrolledRef.current = false
     isLoadingMoreRef.current = false
     try {
@@ -121,21 +143,32 @@ export function ChatThread({ conversationId, onBack, backAlwaysVisible = false }
         chatService.getConversation(conversationId),
         chatService.getMessages(conversationId, { size: 30 }),
       ])
+      if (!mountedRef.current || generation !== loadGeneration.current) return
       setConversation(conv)
-      setMessages(page.content || [])
+      setMessages((prev) => {
+        const snapshot = page.content || []
+        const ids = new Set(snapshot.map((m) => m.id))
+        const latest = snapshot.at(-1)?.createdAt
+        const newer = prev.filter((m) => !ids.has(m.id) &&
+          (m.status === "sending" || m.status === "failed" || !latest || m.createdAt > latest))
+        return [...snapshot, ...newer]
+      })
       setHasMore(Boolean(page.hasMore))
       setNextCursor(page.nextCursor)
       void markRead()
     } catch (err) {
-      toast.error(getErrorMessage(err, "Không tải được hội thoại."))
+      if (mountedRef.current && generation === loadGeneration.current) {
+        toast.error(getErrorMessage(err, "Không tải được hội thoại."))
+      }
     } finally {
-      setIsLoading(false)
+      if (mountedRef.current && generation === loadGeneration.current) setIsLoading(false)
     }
   }, [conversationId, markRead])
 
   useEffect(() => {
     void loadAll()
-  }, [loadAll])
+    return () => { loadGeneration.current++ }
+  }, [loadAll, reconnectVersion])
 
   // Cuộn xuống cuối khi mở hội thoại và chỉ kích hoạt lazy load sau khi đã ở đáy
   useEffect(() => {
@@ -175,10 +208,6 @@ export function ChatThread({ conversationId, onBack, backAlwaysVisible = false }
       return
     }
 
-    if (envelope.type === "MESSAGE_DELETED" && data.messageId) {
-      setMessages((prev) => prev.filter((m) => m.id !== data.messageId))
-      return
-    }
 
     if (envelope.type === "READ_RECEIPT") {
       setConversation((prev) =>
@@ -188,6 +217,7 @@ export function ChatThread({ conversationId, onBack, backAlwaysVisible = false }
   }, [lastEvent, conversationId, user?.id, markRead])
 
   const handleLoadMore = useCallback(async () => {
+    const generation = loadGeneration.current
     const cursor = nextCursorRef.current
     if (!hasMoreRef.current || isLoadingMoreRef.current || !cursor) return
 
@@ -204,6 +234,7 @@ export function ChatThread({ conversationId, onBack, backAlwaysVisible = false }
         size: 30,
       })
 
+      if (!mountedRef.current || generation !== loadGeneration.current) return
       setMessages((prev) => {
         const existingIds = new Set(prev.map((m) => m.id))
         const unique = (page.content || []).filter((m) => !existingIds.has(m.id))
@@ -214,6 +245,7 @@ export function ChatThread({ conversationId, onBack, backAlwaysVisible = false }
 
       // Giữ nguyên vị trí đọc sau khi chèn tin cũ lên đầu
       requestAnimationFrame(() => {
+        if (!mountedRef.current || generation !== loadGeneration.current) return
         if (scrollRef.current) {
           const heightDiff = scrollRef.current.scrollHeight - previousHeight
           scrollRef.current.scrollTop = heightDiff + previousTop
@@ -222,6 +254,7 @@ export function ChatThread({ conversationId, onBack, backAlwaysVisible = false }
         setIsLoadingMore(false)
       })
     } catch {
+      if (!mountedRef.current || generation !== loadGeneration.current) return
       toast.error("Không tải được tin nhắn cũ.")
       isLoadingMoreRef.current = false
       setIsLoadingMore(false)
@@ -276,110 +309,99 @@ export function ChatThread({ conversationId, onBack, backAlwaysVisible = false }
 
   const notifyTyping = (typing: boolean) => {
     if (typingTimerRef.current) clearTimeout(typingTimerRef.current)
+    typingTimerRef.current = null
     sendTyping(conversationId, typing)
     if (typing) {
       typingTimerRef.current = setTimeout(() => {
+        typingTimerRef.current = null
         sendTyping(conversationId, false)
       }, 2_500)
     }
   }
 
-  /** Gửi một tin nhắn (text hoặc media) với optimistic update. */
-  const sendPayload = async (payload: {
-    content: string
-    type: string
-    mediaUrl?: string
-  }) => {
-    if (isSending) return
-
+  const sendPayload = async (payload: { content: string; type: string; mediaUrl?: string }, keepFailed: boolean) => {
     const tempId = `temp-${Date.now()}`
     const optimistic: ChatMessage = {
-      id: tempId,
-      conversationId,
-      senderId: user?.id || "",
-      type: payload.type,
-      content: payload.content,
-      mediaUrl: payload.mediaUrl,
-      createdAt: new Date().toISOString(),
-      status: "sending",
+      id: tempId, conversationId, senderId: user?.id || "", ...payload,
+      createdAt: new Date().toISOString(), status: "sending",
     }
-
     setMessages((prev) => [...prev, optimistic])
-    setIsSending(true)
     notifyTyping(false)
-
-    requestAnimationFrame(() =>
-      bottomRef.current?.scrollIntoView({ behavior: "smooth" })
-    )
+    requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }))
 
     try {
       const saved = await chatService.sendMessage(conversationId, payload)
-      setMessages((prev) => {
-        // Bỏ bubble tạm; nếu WS đã thêm bản thật thì chỉ cập nhật, không thêm lần nữa
-        const withoutTemp = prev.filter((m) => m.id !== tempId)
-        const alreadyThere = withoutTemp.findIndex((m) => m.id === saved.id)
-        if (alreadyThere >= 0) {
-          const next = [...withoutTemp]
-          next[alreadyThere] = { ...saved, status: "sent" }
-          return next
-        }
-        return [...withoutTemp, { ...saved, status: "sent" }]
-      })
-      setConversation((prev) =>
-        prev ? { ...prev, lastMessage: saved, updatedAt: saved.createdAt } : prev
-      )
+      if (mountedRef.current) {
+        setMessages((prev) => upsertMessage(prev.filter((m) => m.id !== tempId), saved))
+      }
+      return true
     } catch (err) {
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === tempId ? { ...m, status: "failed" as const } : m
-        )
-      )
-      toast.error(getErrorMessage(err, "Không gửi được tin nhắn."))
-    } finally {
-      setIsSending(false)
+      if (mountedRef.current) {
+        setMessages((prev) => keepFailed
+          ? prev.map((m) => m.id === tempId ? { ...m, status: "failed" } : m)
+          : prev.filter((m) => m.id !== tempId))
+        toast.error(getErrorMessage(err, "Không gửi được tin nhắn."))
+      }
+      return false
     }
   }
 
-  const handleSend = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const text = input.trim()
-    if (!text || isSending) return
-    setInput("")
-    await sendPayload({ content: text, type: "TEXT" })
-  }
-
-  /** Gửi ảnh / sticker / GIF đã chọn từ MediaPicker. */
-  const handlePickMedia = async (picked: PickedMedia) => {
-    if (isSending || isUploading) return
-
-    if (picked.kind === "STICKER") {
-      await sendPayload({ content: picked.emoji, type: "STICKER" })
-      return
-    }
-
-    if (picked.kind === "GIF") {
-      await sendPayload({ content: "", type: "GIF", mediaUrl: picked.url })
-      return
-    }
-
-    // Ảnh: upload lên media-service (có tiến trình) trước, rồi gửi URL
+  const withSendLock = async (action: () => Promise<boolean>): Promise<boolean> => {
+    if (sendingRef.current || isUploading) return false
+    sendingRef.current = true
+    setIsSending(true)
     try {
-      const url = await upload(picked.file)
-      await sendPayload({ content: "", type: "IMAGE", mediaUrl: url })
+      return await action()
     } catch (err) {
-      toast.error(getErrorMessage(err, "Không tải được ảnh lên."))
+      if (mountedRef.current) toast.error(getErrorMessage(err, "Không tải được ảnh lên."))
+      return false
+    } finally {
+      sendingRef.current = false
+      if (mountedRef.current) setIsSending(false)
     }
   }
 
-  const handleDelete = async (message: ChatMessage) => {
-    if (message.status === "sending") return
+  const sendImage = async (file: File, content: string, keepFailed: boolean) => {
+    const url = await upload(file)
+    if (!mountedRef.current) return false
+    return sendPayload({ content, type: "IMAGE", mediaUrl: url }, keepFailed)
+  }
+
+  const handleSendDraft = (text: string, image: File | null) => withSendLock(() => image
+    ? sendImage(image, text, false)
+    : sendPayload({ content: text, type: "TEXT" }, false))
+
+  const handlePickMedia = async (picked: PickedMedia) => {
+    await withSendLock(() => {
+      if (picked.kind === "STICKER") return sendPayload({ content: picked.emoji, type: "STICKER" }, true)
+      if (picked.kind === "GIF") return sendPayload({ content: "", type: "GIF", mediaUrl: picked.url }, true)
+      return sendImage(picked.file, "", true)
+    })
+  }
+
+  const handleRecall = async (message: ChatMessage) => {
+    if (message.status === "failed") {
+      setMessages((prev) => prev.filter((m) => m.id !== message.id))
+      return
+    }
+    if (message.status === "sending" || message.recalled || pendingRecalls.current.has(message.id)) return
+    pendingRecalls.current.add(message.id)
     try {
       await chatService.deleteMessage(conversationId, message.id)
-      setMessages((prev) => prev.filter((m) => m.id !== message.id))
+      noteRecall(message.id)
+      void refreshUnread()
     } catch (err) {
-      toast.error(getErrorMessage(err, "Không xoá được tin nhắn."))
+      if (mountedRef.current) toast.error(getErrorMessage(err, "Không thu hồi được tin nhắn."))
+    } finally {
+      pendingRecalls.current.delete(message.id)
     }
   }
+
+  const followComposerHeight = useCallback(() => {
+    if (nearBottomRef.current && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+    }
+  }, [])
 
   const typingUsers = useMemo(() => {
     const list = typingByConversation[conversationId] ?? []
@@ -500,24 +522,29 @@ export function ChatThread({ conversationId, onBack, backAlwaysVisible = false }
 
             {messages.map((message, index) => {
               const isMe = message.senderId === user?.id
-              const isSeen = isMe && index === lastOwnReadIndex
+              const recalled = message.recalled || recalledIds.has(message.id)
+              const isSeen = isMe && !recalled && index === lastOwnReadIndex
               return (
                 <div
                   key={message.id}
                   className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
                 >
                   <div className="group flex items-center gap-1 max-w-[80%]">
-                    {isMe && message.status !== "sending" && (
+                    {isMe && !recalled && message.status !== "sending" && (
                       <button
                         type="button"
-                        onClick={() => handleDelete(message)}
-                        className="opacity-0 group-hover:opacity-100 transition text-muted-foreground hover:text-destructive"
-                        title="Xoá tin nhắn"
+                        onClick={() => handleRecall(message)}
+                        className="opacity-100 md:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition text-muted-foreground hover:text-destructive"
+                        title={message.status === "failed" ? "Bỏ tin gửi lỗi" : "Thu hồi tin nhắn"}
                       >
-                        <Trash2 className="w-3 h-3" />
+                        {message.status === "failed" ? <X className="w-3 h-3" /> : <RotateCcw className="w-3 h-3" />}
                       </button>
                     )}
-                    {message.type === "STICKER" ? (
+                    {recalled ? (
+                      <span className="px-3 py-1.5 rounded-2xl border border-border text-xs italic text-muted-foreground">
+                        Tin nhắn đã được thu hồi
+                      </span>
+                    ) : message.type === "STICKER" ? (
                       /* Sticker: emoji cỡ lớn, không có nền bubble */
                       <span
                         className={`text-5xl leading-none select-none ${
@@ -605,35 +632,8 @@ export function ChatThread({ conversationId, onBack, backAlwaysVisible = false }
           <UploadProgressCard upload={uploading} compact />
         </div>
       )}
-      <form
-        onSubmit={handleSend}
-        className="p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] border-t border-border flex items-center gap-2 shrink-0 bg-background"
-      >
-        <MediaPicker onPick={handlePickMedia} disabled={isSending || isUploading} />
-        <input
-          type="text"
-          value={input}
-          onChange={(e) => {
-            setInput(e.target.value)
-            if (e.target.value.trim()) notifyTyping(true)
-          }}
-          onBlur={() => notifyTyping(false)}
-          placeholder="Nhắn tin…"
-          className="flex-1 bg-muted/60 px-3.5 py-2 rounded-full text-xs outline-none focus:ring-1 focus:ring-primary border border-transparent focus:border-primary/40 transition"
-        />
-        <button
-          type="submit"
-          disabled={!input.trim() || isSending || isUploading}
-          className="p-2 rounded-full bg-primary text-primary-foreground disabled:opacity-40 hover:opacity-90 transition shrink-0"
-          aria-label="Gửi"
-        >
-          {isSending || isUploading ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <Send className="w-4 h-4" />
-          )}
-        </button>
-      </form>
+      <ChatComposer busy={isSending || isUploading} onSend={handleSendDraft}
+        onPick={handlePickMedia} onTyping={notifyTyping} onResize={followComposerHeight} />
     </div>
   )
 }

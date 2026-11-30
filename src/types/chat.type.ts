@@ -3,8 +3,9 @@ export interface ChatMessage {
   conversationId: string
   senderId: string
   type: string
-  content: string
-  mediaUrl?: string
+  content?: string | null
+  mediaUrl?: string | null
+  recalled?: boolean
   createdAt: string
   /** Chỉ có ở phía client khi gửi optimistic. */
   status?: "sending" | "failed" | "sent"

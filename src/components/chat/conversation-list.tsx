@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useCallback, useEffect, useMemo, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Loader2, MessageCircle, Search, UserPlus } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/hooks/use-auth"
@@ -21,7 +21,9 @@ interface ConversationListProps {
 
 export function ConversationList({ activeId, onSelect }: ConversationListProps) {
   const { user } = useAuth()
-  const { lastEvent, refreshUnread } = useChat()
+  const { lastEvent, refreshUnread, recalledIds, reconnectVersion } = useChat()
+  const loadVersion = useRef(0)
+  const handledEvent = useRef(0)
 
   const [conversations, setConversations] = useState<ChatConversation[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -31,6 +33,7 @@ export function ConversationList({ activeId, onSelect }: ConversationListProps) 
   const [isLoadingFollowing, setIsLoadingFollowing] = useState(false)
 
   const loadConversations = useCallback(async () => {
+    const version = ++loadVersion.current
     setIsLoading(true)
     try {
       const list = await chatService.getMyConversations()
@@ -46,21 +49,23 @@ export function ConversationList({ activeId, onSelect }: ConversationListProps) 
         seen.add(key)
         deduped.push(conversation)
       }
-      setConversations(deduped)
+      if (version === loadVersion.current) setConversations(deduped)
     } catch {
-      setConversations([])
+      // Keep the current list if a refresh fails.
     } finally {
-      setIsLoading(false)
+      if (version === loadVersion.current) setIsLoading(false)
     }
   }, [])
 
   useEffect(() => {
     void loadConversations()
-  }, [loadConversations])
+    return () => { loadVersion.current++ }
+  }, [loadConversations, recalledIds, reconnectVersion])
 
   // Tin mới → cập nhật preview + đưa hội thoại lên đầu
   useEffect(() => {
-    if (!lastEvent) return
+    if (!lastEvent || lastEvent.seq <= handledEvent.current) return
+    handledEvent.current = lastEvent.seq
     const { envelope } = lastEvent
     const data = envelope.data
     if (envelope.type !== "MESSAGE_CREATED" || !data?.message || !data.conversationId) return
@@ -339,7 +344,9 @@ export function ConversationList({ activeId, onSelect }: ConversationListProps) 
                             : "text-muted-foreground"
                         }`}
                       >
-                        {conversation.lastMessage?.content || "Bắt đầu cuộc trò chuyện…"}
+                        {conversation.lastMessage && (conversation.lastMessage.recalled || recalledIds.has(conversation.lastMessage.id))
+                          ? "Tin nhắn đã được thu hồi"
+                          : conversation.lastMessage?.content || "Bắt đầu cuộc trò chuyện…"}
                       </p>
                       {conversation.unreadCount > 0 && (
                         <span className="shrink-0 min-w-[16px] h-4 px-1 rounded-full bg-primary text-primary-foreground text-[9px] font-bold flex items-center justify-center">
