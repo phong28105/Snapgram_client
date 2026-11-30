@@ -453,9 +453,7 @@ function ChatThreadSession({ conversationId, onBack, backAlwaysVisible = false }
             />
           </div>
           <p className="text-[11px] text-muted-foreground truncate">
-            {typingUsers.length > 0
-              ? "đang nhập…"
-              : partner?.displayName || "Hoạt động gần đây"}
+            {partner?.displayName || "Hoạt động gần đây"}
           </p>
         </div>
       </div>
