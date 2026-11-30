@@ -1,4 +1,10 @@
-export type PaymentProvider = "MOMO" | "VNPAY"
+export type PaymentProvider = "MOMO" | "VNPAY" | "PAYPAL"
+
+export interface PaypalOptionsResponse {
+  enabled: boolean
+  amount: number
+  currency: "USD"
+}
 
 export type PaymentStatus =
   | "PENDING"
@@ -21,6 +27,8 @@ export interface PaymentOrderResponse {
   productCode: string
   amount: number
   currency: string
+  provider?: PaymentProvider
+  testMode?: boolean
   status: PaymentStatus
   createdAt: string
   expiresAt: string

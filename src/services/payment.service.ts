@@ -4,6 +4,7 @@ import type {
   CreatePaymentResponse,
   PagePaymentResponse,
   PaymentOrderResponse,
+  PaypalOptionsResponse,
 } from "@/types/payment.type"
 
 export const paymentService = {
@@ -23,6 +24,28 @@ export const paymentService = {
   ): Promise<CreatePaymentResponse> {
     const res = await apiClient.post<CreatePaymentResponse>("/api/payments/vnpay/create", {
       productCode,
+    })
+    return res.data
+  },
+
+  async getPaypalOptions(): Promise<PaypalOptionsResponse> {
+    const res = await apiClient.get<PaypalOptionsResponse>("/api/payments/paypal/options")
+    return res.data
+  },
+
+  async createPaypal(
+    productCode: string = BLUE_TICK_PRODUCT.productCode
+  ): Promise<CreatePaymentResponse> {
+    const res = await apiClient.post<CreatePaymentResponse>("/api/payments/paypal/create", {
+      productCode,
+    })
+    return res.data
+  },
+
+  async capturePaypal(orderId: string, token: string): Promise<PaymentOrderResponse> {
+    const res = await apiClient.post<PaymentOrderResponse>("/api/payments/paypal/capture", {
+      orderId,
+      token,
     })
     return res.data
   },
