@@ -43,6 +43,8 @@ import { toast } from "sonner"
 import type { CollectionResponse, CommentMediaType, ContentVisibility, PostResponse } from "@/types/content.type"
 import { PostMediaCarousel } from "@/components/content/post-media-carousel"
 import { AuthorBadge } from "@/components/content/author-badge"
+import { TagComposer } from "@/components/content/tag-composer"
+import { TaggedText } from "@/components/content/tagged-text"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { MediaPicker, type PickedMedia } from "@/components/ui/media-picker"
 import { UploadProgressCard } from "@/components/ui/upload-progress-card"
@@ -569,7 +571,7 @@ function PostCard({
           size={12}
           className="mr-1.5"
         />
-        <span className="text-foreground/90">{post.caption}</span>
+        <span className="text-foreground/90"><TaggedText text={post.caption} /></span>
       </div>
 
       {/* View Comments Link */}
@@ -601,7 +603,7 @@ function PostCard({
                 {c.mediaType === "STICKER" ? (
                   <span className="text-2xl leading-none">{c.text}</span>
                 ) : (
-                  c.text && <span className="text-foreground/90">{c.text}</span>
+                  c.text && <span className="text-foreground/90"><TaggedText text={c.text} /></span>
                 )}
               </div>
               {c.mediaUrl && (
@@ -632,10 +634,10 @@ function PostCard({
           onPick={handlePickCommentMedia}
           disabled={isUploadingMedia}
         />
-        <input
-          type="text"
+        <TagComposer
           value={commentInput}
-          onChange={(e) => setCommentInput(e.target.value)}
+          onValueChange={setCommentInput}
+          suggestionsEnabled={isAuthenticated}
           placeholder="Thêm bình luận..."
           className="flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none border-none py-1"
         />

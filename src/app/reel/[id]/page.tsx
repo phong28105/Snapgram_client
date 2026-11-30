@@ -18,6 +18,7 @@ import { useAuth } from "@/hooks/use-auth"
 import { useLoginModal } from "@/components/providers/login-modal-provider"
 import { contentService } from "@/services/content.service"
 import { CommentPanel } from "@/components/content/comment-panel"
+import { TaggedText } from "@/components/content/tagged-text"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { resolveStorageUrl, safePoster } from "@/lib/media"
 import { toast } from "sonner"
@@ -375,7 +376,7 @@ export default function ReelPage({
                 )}
               </div>
               <p className="text-xs leading-relaxed text-white/90 line-clamp-2">
-                {caption}
+                <TaggedText text={caption} />
               </p>
               <div className="flex items-center gap-2 text-[11px] text-white/80">
                 <Music2 className="w-3.5 h-3.5 shrink-0" />

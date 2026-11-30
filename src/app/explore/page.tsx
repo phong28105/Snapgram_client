@@ -21,6 +21,7 @@ import Navbot from "@/app/(home)/_components/navbot"
 import Navbar from "@/app/(home)/_components/navbar"
 import { userService } from "@/services/user.service"
 import { contentService } from "@/services/content.service"
+import { isTagValue } from "@/lib/content-tags"
 import { isVideoMedia, resolveStorageUrl, safePoster } from "@/lib/media"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
 import type { UserProfileResponse } from "@/types/user.type"
@@ -99,40 +100,31 @@ function ExploreContent() {
 
   const searchContainerRef = useRef<HTMLDivElement | null>(null)
 
-  // Load explore posts từ API khi khởi tạo
-  const loadExplorePosts = useCallback(async () => {
+  const postsRequest = useRef(0)
+  const loadPosts = useCallback(async (tag?: string) => {
+    const request = ++postsRequest.current
     setIsLoadingPosts(true)
     try {
-      const res = await contentService.getExplorePosts(0, 30)
-      if (res.content && res.content.length > 0) {
-        setApiTiles(res.content.map(mapPostToTile))
-      }
+      const result = tag
+        ? await contentService.getPostsByHashtag(tag, 0, 30)
+        : await contentService.getExplorePosts(0, 30)
+      if (request === postsRequest.current) setApiTiles((result.content || []).map(mapPostToTile))
     } catch {
-      // Fallback
+      if (request === postsRequest.current) setApiTiles([])
     } finally {
-      setIsLoadingPosts(false)
+      if (request === postsRequest.current) setIsLoadingPosts(false)
     }
   }, [])
 
+  const tagParam = searchParams.get("tag") || ""
+  const linkedHashtag = isTagValue("#", tagParam) ? tagParam.toLowerCase() : null
   useEffect(() => {
-    loadExplorePosts()
-  }, [loadExplorePosts])
-
-  // Lọc bài viết theo hashtag khi người dùng chọn hashtag
-  const loadPostsByTag = useCallback(async (tag: string) => {
-    setIsLoadingPosts(true)
-    try {
-      const postsRes = await contentService.getPostsByHashtag(tag, 0, 30)
-      const list = postsRes.content || []
-      if (list.length > 0) {
-        setApiTiles(list.map(mapPostToTile))
-      }
-    } catch {
-      // Keep existing
-    } finally {
-      setIsLoadingPosts(false)
-    }
-  }, [])
+    setActiveHashtag(linkedHashtag)
+    setActiveCategory(linkedHashtag ? `#${linkedHashtag}` : "Dành cho bạn")
+    if (linkedHashtag) setIsSearchFocused(false)
+    void loadPosts(linkedHashtag ?? undefined)
+    return () => { postsRequest.current++ }
+  }, [linkedHashtag, loadPosts])
 
   // Load recent searches from localStorage
   useEffect(() => {
@@ -150,11 +142,11 @@ function ExploreContent() {
   // Sync URL query param if navigated from mobile navbar
   useEffect(() => {
     const q = searchParams.get("q")
-    if (q) {
+    if (q && !linkedHashtag) {
       setSearchQuery(q)
       setIsSearchFocused(true)
     }
-  }, [searchParams])
+  }, [searchParams, linkedHashtag])
 
   // Close search dropdown on outside click
   useEffect(() => {
@@ -245,17 +237,13 @@ function ExploreContent() {
     setActiveHashtag(tag)
     setActiveCategory(`#${tag}`)
     setIsSearchFocused(false)
-    loadPostsByTag(tag)
+    void loadPosts(tag)
   }
 
   const handleSelectCategory = (cat: string) => {
     setActiveCategory(cat)
     setActiveHashtag(null)
-    if (cat === "Dành cho bạn") {
-      loadExplorePosts()
-    } else {
-      loadPostsByTag(cat.toLowerCase())
-    }
+    void loadPosts(cat === "Dành cho bạn" ? undefined : cat.toLowerCase())
   }
 
   const allTiles = apiTiles
