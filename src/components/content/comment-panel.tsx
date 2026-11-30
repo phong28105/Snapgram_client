@@ -11,6 +11,8 @@ import { useMediaUpload } from "@/hooks/use-media-upload"
 import { UploadProgressCard } from "@/components/ui/upload-progress-card"
 import { MediaPicker, type PickedMedia } from "@/components/ui/media-picker"
 import { AuthorBadge } from "@/components/content/author-badge"
+import { TagComposer } from "@/components/content/tag-composer"
+import { TaggedText } from "@/components/content/tagged-text"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { getErrorMessage } from "@/lib/api"
 import { resolveStorageUrl } from "@/lib/media"
@@ -71,6 +73,7 @@ interface CommentPanelProps {
   /** Gọi khi số lượng bình luận thay đổi (thêm/xoá) để đồng bộ badge bên ngoài */
   onCountChange?: (count: number) => void
   onClose?: () => void
+  fromInterceptedRoute?: boolean
   className?: string
 }
 
@@ -84,6 +87,7 @@ export function CommentPanel({
   initialCount = 0,
   onCountChange,
   onClose,
+  fromInterceptedRoute,
   className = "",
 }: CommentPanelProps) {
   const { user, isAuthenticated } = useAuth()
@@ -357,7 +361,7 @@ export function CommentPanel({
               />
               {isByPostAuthor && <AuthorBadge className="mr-1.5" />}
               {comment.mediaType !== "STICKER" && (
-                <span className="text-foreground/90">{comment.text}</span>
+                <span className="text-foreground/90"><TaggedText text={comment.text} fromInterceptedRoute={fromInterceptedRoute} /></span>
               )}
             </p>
 
@@ -526,10 +530,11 @@ export function CommentPanel({
         )}
         <div className="flex items-center gap-2">
           <MediaPicker onPick={handlePickMedia} disabled={isSubmitting || isUploading} />
-          <input
-            ref={inputRef}
+          <TagComposer
+            inputRef={inputRef}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onValueChange={setInput}
+            suggestionsEnabled={isAuthenticated}
             placeholder={
               isAuthenticated ? "Thêm bình luận..." : "Đăng nhập để bình luận"
             }

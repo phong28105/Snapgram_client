@@ -19,6 +19,8 @@ import { useAuth } from "@/hooks/use-auth"
 import { useLoginModal } from "@/components/providers/login-modal-provider"
 import { contentService } from "@/services/content.service"
 import { CommentPanel } from "@/components/content/comment-panel"
+import { TaggedText } from "@/components/content/tagged-text"
+import { deferDialogEscapeToTagComposer } from "@/components/content/tag-composer"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { resolveStorageUrl, safePoster } from "@/lib/media"
 import { toast } from "sonner"
@@ -224,7 +226,7 @@ export default function ReelModal({
         if (!open) router.back()
       }}
     >
-      <DialogContent hideCloseButton className="w-full max-w-[420px] p-0 overflow-hidden border-border bg-black sm:rounded-2xl shadow-2xl">
+      <DialogContent hideCloseButton onEscapeKeyDown={deferDialogEscapeToTagComposer} className="w-full max-w-[420px] p-0 overflow-hidden border-border bg-black sm:rounded-2xl shadow-2xl">
         <DialogTitle className="sr-only">Reel {reelId}</DialogTitle>
 
         <div className="relative w-full h-[calc(100dvh-24px)] sm:h-[640px] max-h-[720px] bg-black flex items-center justify-center select-none">
@@ -315,7 +317,7 @@ export default function ReelModal({
             </div>
 
             <p className="text-xs leading-relaxed text-white/90 line-clamp-2">
-              {caption}
+              <TaggedText text={caption} fromInterceptedRoute />
             </p>
 
             <div className="flex items-center gap-2 text-[11px] text-white/80">
@@ -388,6 +390,7 @@ export default function ReelModal({
             <CommentPanel
               key={reelId}
               postId={reelId}
+              fromInterceptedRoute
               postAuthorId={postData?.authorId}
               initialCount={commentsCount}
               onCountChange={setCommentsCount}

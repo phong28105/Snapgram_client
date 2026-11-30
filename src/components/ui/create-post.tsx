@@ -25,6 +25,7 @@ import { toast } from "sonner"
 import { useAuth } from "@/hooks/use-auth"
 import { useLoginModal } from "@/components/providers/login-modal-provider"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
+import { TagComposer, deferDialogEscapeToTagComposer } from "@/components/content/tag-composer"
 import { mediaService } from "@/services/media.service"
 import { contentService } from "@/services/content.service"
 import { getErrorMessage } from "@/lib/api"
@@ -311,6 +312,7 @@ const CreatePost: React.FC<CreatePostProps> = ({ children }) => {
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent
         hideCloseButton
+        onEscapeKeyDown={deferDialogEscapeToTagComposer}
         className={`p-0 bg-card text-card-foreground border-border overflow-hidden transition-all duration-200 ${
           hasMedia
             ? "max-w-3xl sm:max-w-4xl h-[84vh] max-h-[660px]"
@@ -537,9 +539,10 @@ const CreatePost: React.FC<CreatePostProps> = ({ children }) => {
               </div>
 
               <div className="flex-1 p-3.5 flex flex-col gap-3">
-                <textarea
+                <TagComposer
+                  multiline
                   value={caption}
-                  onChange={(e) => setCaption(e.target.value)}
+                  onValueChange={setCaption}
                   placeholder="Viết chú thích... (thêm #hashtag để dễ tìm kiếm)"
                   rows={5}
                   maxLength={2200}

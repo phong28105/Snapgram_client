@@ -25,6 +25,9 @@ interface ChatThreadProps {
 }
 
 const NEAR_BOTTOM_PX = 140
+const STICKER_SHORTCUTS = new Map([
+  [":)", "🙂"], [":-)", "🙂"], ["<3", "❤️"], [":D", "😄"], [";)", "😉"], [":(", "🙁"],
+])
 
 /**
  * Thêm/cập nhật một tin nhắn mà không tạo bản trùng.
@@ -367,9 +370,13 @@ function ChatThreadSession({ conversationId, onBack, backAlwaysVisible = false }
     return sendPayload({ content, type: "IMAGE", mediaUrl: url }, keepFailed)
   }
 
-  const handleSendDraft = (text: string, image: File | null) => withSendLock(() => image
-    ? sendImage(image, text, false)
-    : sendPayload({ content: text, type: "TEXT" }, false))
+  const handleSendDraft = (text: string, image: File | null) => withSendLock(() => {
+    if (image) return sendImage(image, text, false)
+    const sticker = STICKER_SHORTCUTS.get(text.trim())
+    return sendPayload(sticker
+      ? { content: sticker, type: "STICKER" }
+      : { content: text, type: "TEXT" }, false)
+  })
 
   const handlePickMedia = async (picked: PickedMedia) => {
     await withSendLock(() => {

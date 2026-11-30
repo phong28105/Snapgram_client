@@ -32,6 +32,8 @@ import { EditPostDialog } from "@/components/content/edit-post-dialog"
 import { ReportDialog } from "@/components/content/report-dialog"
 import { PostMediaCarousel } from "@/components/content/post-media-carousel"
 import { AuthorBadge } from "@/components/content/author-badge"
+import { TagComposer } from "@/components/content/tag-composer"
+import { TaggedText } from "@/components/content/tagged-text"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { MediaPicker, type PickedMedia } from "@/components/ui/media-picker"
 import { UploadProgressCard } from "@/components/ui/upload-progress-card"
@@ -607,7 +609,7 @@ export default function PostPage({
                       size={12}
                       className="mr-1.5"
                     />
-                    <span className="text-foreground/90">{postCaption}</span>
+                    <span className="text-foreground/90"><TaggedText text={postCaption} /></span>
                   </p>
                   <TimeAgo
                     date={postData?.createdAt || "2025-01-01T00:00:00Z"}
@@ -668,7 +670,7 @@ export default function PostPage({
                               <AuthorBadge className="mr-1.5" />
                             )}
                             {comment.mediaType !== "STICKER" && (
-                              <span className="text-foreground/90">{comment.text}</span>
+                              <span className="text-foreground/90"><TaggedText text={comment.text} /></span>
                             )}
                           </p>
                           {comment.mediaType === "STICKER" && comment.text && (
@@ -807,7 +809,7 @@ export default function PostPage({
                                     )}
                                     {reply.mediaType !== "STICKER" && (
                                       <span className="text-foreground/90">
-                                        {reply.text}
+                                        <TaggedText text={reply.text} />
                                       </span>
                                     )}
                                   </p>
@@ -973,9 +975,9 @@ export default function PostPage({
                 onPick={handlePickCommentMedia}
                 disabled={isUploadingMedia}
               />
-              <input
-                ref={commentInputRef}
-                type="text"
+              <TagComposer
+                inputRef={commentInputRef}
+                suggestionsEnabled={isAuthenticated}
                 value={commentInput}
                 onFocus={() => {
                   if (!isAuthenticated) {
@@ -983,7 +985,7 @@ export default function PostPage({
                     openLoginModal()
                   }
                 }}
-                onChange={(e) => setCommentInput(e.target.value)}
+                onValueChange={setCommentInput}
                 placeholder={
                   replyingTo
                     ? `Trả lời @${replyingTo.username}...`
