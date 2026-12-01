@@ -11,6 +11,7 @@ import { useMediaUpload } from "@/hooks/use-media-upload"
 import { UploadProgressCard } from "@/components/ui/upload-progress-card"
 import type { PickedMedia } from "@/components/ui/media-picker"
 import { ChatComposer } from "@/components/chat/chat-composer"
+import { StoryReplyPreview } from "@/components/chat/story-reply-preview"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { getErrorMessage } from "@/lib/api"
 import { resolveStorageUrl } from "@/lib/media"
@@ -529,9 +530,12 @@ function ChatThreadSession({ conversationId, onBack, backAlwaysVisible = false }
               const isMe = message.senderId === user?.id
               const recalled = message.recalled || recalledIds.has(message.id)
               const isSeen = isMe && !recalled && index === lastOwnReadIndex
-              const bubbleTone = isMe
-                ? "bg-blue-100 text-blue-950 dark:bg-blue-950 dark:text-blue-100 rounded-br-sm"
-                : "bg-muted text-foreground rounded-bl-sm"
+              const bubbleClass = `max-w-full px-3 py-1.5 rounded-2xl text-xs break-words whitespace-pre-wrap ${
+                isMe
+                  ? "bg-primary text-primary-foreground rounded-br-sm"
+                  : "bg-muted text-foreground rounded-bl-sm"
+              }`
+              const failedClass = message.status === "failed" ? "opacity-60 ring-1 ring-destructive" : ""
               return (
                 <div
                   key={message.id}
@@ -552,6 +556,11 @@ function ChatThreadSession({ conversationId, onBack, backAlwaysVisible = false }
                       <span className="px-3 py-1.5 rounded-2xl border border-border text-xs italic text-muted-foreground">
                         Tin nhắn đã được thu hồi
                       </span>
+                    ) : message.type === "STORY_REPLY" ? (
+                      <div className={`flex min-w-0 flex-col gap-1 ${isMe ? "items-end" : "items-start"}`}>
+                        <StoryReplyPreview key={message.mediaUrl} mediaUrl={message.mediaUrl} isMe={isMe} />
+                        {message.content && <div className={`${bubbleClass} ${failedClass}`}>{message.content}</div>}
+                      </div>
                     ) : message.type === "STICKER" ? (
                       /* Sticker: emoji cỡ lớn, không có nền bubble */
                       <span
@@ -583,17 +592,13 @@ function ChatThreadSession({ conversationId, onBack, backAlwaysVisible = false }
                           />
                         </a>
                         {message.content && (
-                          <div
-                            className={`px-3 py-1.5 rounded-2xl text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] ${bubbleTone}`}
-                          >
+                          <div className={bubbleClass}>
                             {message.content}
                           </div>
                         )}
                       </div>
                     ) : (
-                      <div
-                        className={`min-w-0 px-3 py-2 rounded-2xl text-sm leading-5 whitespace-pre-wrap [overflow-wrap:anywhere] ${bubbleTone} ${message.status === "failed" ? "opacity-60 ring-1 ring-destructive" : ""}`}
-                      >
+                      <div className={`${bubbleClass} ${failedClass}`}>
                         {message.content}
                       </div>
                     )}

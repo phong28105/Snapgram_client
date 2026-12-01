@@ -31,6 +31,7 @@ import { chatService } from "@/services/chat.service"
 import { getErrorMessage } from "@/lib/api"
 import { resolveStorageUrl } from "@/lib/media"
 import { groupStoriesByAuthor } from "@/lib/story-groups"
+import { attachStoryId } from "@/lib/story-reply"
 import { toast } from "sonner"
 import type { ContentVisibility, StoryResponse, StoryViewerResponse } from "@/types/content.type"
 import type { UserProfileResponse } from "@/types/user.type"
@@ -355,7 +356,7 @@ export default function Stories() {
       await chatService.sendMessage(conversation.id, {
         content: textToSend.trim(),
         type: "STORY_REPLY",
-        mediaUrl: activeStory.media,
+        mediaUrl: attachStoryId(activeStory.media, activeStory.id),
       })
 
       toast.success(`Đã gửi phản hồi đến @${activeStory.username}`)

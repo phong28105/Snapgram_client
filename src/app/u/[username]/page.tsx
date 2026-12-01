@@ -390,13 +390,13 @@ export default function PublicUserProfilePage({
                 )}
                 <div
                   onClick={() => setIsAvatarOpen(true)}
-                  className="p-[3px] rounded-full bg-gradient-to-tr from-amber-400 via-rose-500 to-fuchsia-600 cursor-pointer hover:opacity-95 transition"
+                  className="rounded-full cursor-pointer hover:opacity-95 transition"
                   title="Xem ảnh đại diện"
                 >
                   <img
                     src={resolveStorageUrl(profile?.avatarUrl)}
                     alt={profile?.username}
-                    className="w-24 h-24 sm:w-36 sm:h-36 rounded-full object-cover bg-background p-1 select-none"
+                    className="w-24 h-24 sm:w-36 sm:h-36 rounded-full object-cover select-none"
                   />
                 </div>
               </div>
