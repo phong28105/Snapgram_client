@@ -14,7 +14,6 @@ import {
   Loader2,
   MessageCircle,
   Pencil,
-  Play,
   Send,
   Smile,
   Trash2,
@@ -52,6 +51,7 @@ import { UploadProgressCard } from "@/components/ui/upload-progress-card"
 import { useMediaUpload } from "@/hooks/use-media-upload"
 import { isVideoMedia, resolveStorageUrl, safePoster } from "@/lib/media"
 import { FeedSkeleton } from "@/components/content/post-skeleton"
+import { HomeReel, useHomeReelPlayback } from "./home-reel"
 
 interface CommentItem {
   id: string
@@ -151,10 +151,12 @@ function PostCard({
   post,
   onPostUpdated,
   onPostDeleted,
+  reelPlayback,
 }: {
   post: PostProps
   onPostUpdated: (id: string, updated: PostResponse) => void
   onPostDeleted: (id: string) => void
+  reelPlayback: ReturnType<typeof useHomeReelPlayback>
 }) {
   const { user, isAuthenticated } = useAuth()
   const { openLoginModal } = useLoginModal()
@@ -522,29 +524,17 @@ function PostCard({
       </div>
 
       {isReel ? (
-        <Link
+        <HomeReel
+          key={previewUrl}
+          id={post.id}
           href={postHref}
-          scroll={false}
-          aria-label="Mở Reel"
-          className="group relative mx-auto block aspect-[9/16] w-full max-w-[min(24rem,42svh)] overflow-hidden rounded-md bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-        >
-          {previewUrl && previewUrl !== "/profile.jpg" && (
-            <video
-              src={previewUrl}
-              poster={reelPoster}
-              preload={reelPoster ? "none" : "metadata"}
-              muted
-              playsInline
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full object-contain"
-            />
-          )}
-          <span className="pointer-events-none absolute inset-0 grid place-items-center" aria-hidden="true">
-            <span className="rounded-full bg-black/60 p-3 text-white transition group-hover:bg-black/80">
-              <Play className="size-6 fill-current" />
-            </span>
-          </span>
-        </Link>
+          src={previewUrl === "/profile.jpg" ? undefined : previewUrl}
+          poster={reelPoster}
+          active={reelPlayback.activeId === post.id}
+          register={reelPlayback.register}
+          claim={reelPlayback.claim}
+          ownsPlayback={reelPlayback.ownsPlayback}
+        />
       ) : (
         <PostMediaCarousel
           items={
@@ -797,6 +787,7 @@ function PostCard({
 }
 
 export default function Pages() {
+  const reelPlayback = useHomeReelPlayback()
   const { user, isAuthenticated, isLoading: authLoading } = useAuth()
   const [posts, setPosts] = useState<PostProps[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -936,6 +927,7 @@ export default function Pages() {
           post={post}
           onPostUpdated={handlePostUpdated}
           onPostDeleted={handlePostDeleted}
+          reelPlayback={reelPlayback}
         />
       ))}
     </div>
