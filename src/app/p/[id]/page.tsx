@@ -512,12 +512,12 @@ export default function PostPage({
               <div className="flex items-center gap-2.5">
                 <Link
                   href={`/u/${authorUsername}`}
-                  className="p-[2px] rounded-full bg-gradient-to-tr from-amber-400 via-rose-500 to-fuchsia-600"
+                  className="shrink-0 rounded-full"
                 >
                   <img
                     src={authorAvatar}
                     alt={authorUsername}
-                    className="w-8 h-8 rounded-full object-cover bg-background p-0.5"
+                    className="w-8 h-8 rounded-full object-cover"
                   />
                 </Link>
                 <div className="text-xs">

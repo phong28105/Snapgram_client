@@ -452,13 +452,11 @@ export default function PostModal({
           {/* Author Header */}
           <div className="p-3.5 border-b border-border/60 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2.5">
-              <div className="p-[2px] rounded-full bg-gradient-to-tr from-amber-400 via-rose-500 to-fuchsia-600">
-                <img
-                  src={authorAvatar}
-                  alt={authorUsername}
-                  className="w-8 h-8 rounded-full object-cover bg-background p-0.5"
-                />
-              </div>
+              <img
+                src={authorAvatar}
+                alt={authorUsername}
+                className="w-8 h-8 shrink-0 rounded-full object-cover"
+              />
               <div className="text-xs">
                 <Link
                   href={`/u/${authorUsername}`}

@@ -400,12 +400,12 @@ function PostCard({
         <div className="flex items-center gap-3">
           <Link
             href={`/u/${post.author.username}`}
-            className="p-[2px] rounded-full bg-gradient-to-tr from-amber-400 via-rose-500 to-fuchsia-600"
+            className="shrink-0 rounded-full"
           >
             <img
               src={post.author.avatar}
               alt={post.author.username}
-              className="w-8 h-8 rounded-full object-cover bg-background p-0.5 select-none"
+              className="w-8 h-8 rounded-full object-cover select-none"
             />
           </Link>
           <div className="flex items-center gap-1.5 text-xs">

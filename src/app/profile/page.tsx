@@ -361,13 +361,13 @@ export default function ProfilePage() {
 
               <div
                 onClick={() => setIsAvatarOpen(true)}
-                className="p-[3px] rounded-full bg-gradient-to-tr from-amber-400 via-rose-500 to-fuchsia-600 cursor-pointer group relative"
+                className="rounded-full cursor-pointer group relative"
                 title="Xem hoặc thay đổi ảnh đại diện"
               >
                 <img
                   src={avatarUrl}
                   alt={username}
-                  className="w-24 h-24 sm:w-36 sm:h-36 rounded-full object-cover bg-background p-1 select-none group-hover:opacity-90 transition"
+                  className="w-24 h-24 sm:w-36 sm:h-36 rounded-full object-cover select-none group-hover:opacity-90 transition"
                 />
               </div>
             </div>
