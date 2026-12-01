@@ -11,12 +11,29 @@ import { userService } from "@/services/user.service"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { resolveStorageUrl } from "@/lib/media"
 import { formatRelativeTime } from "@/lib/time"
-import type { ChatConversation } from "@/types/chat.type"
+import type { ChatConversation, ChatMessage } from "@/types/chat.type"
 import type { UserProfileResponse } from "@/types/user.type"
 
 interface ConversationListProps {
   activeId?: string
   onSelect: (conversationId: string) => void
+}
+
+function getMessagePreview(message: ChatMessage | undefined, recalledIds: ReadonlySet<string>) {
+  if (!message) return "Bắt đầu cuộc trò chuyện…"
+  if (message.recalled || recalledIds.has(message.id)) return "Tin nhắn đã được thu hồi"
+  if (message.content?.trim()) return message.content
+
+  switch (message.type) {
+    case "IMAGE":
+      return "Đã gửi ảnh"
+    case "GIF":
+      return "Đã gửi GIF"
+    case "STICKER":
+      return "Đã gửi nhãn dán"
+    default:
+      return "Tin nhắn"
+  }
 }
 
 export function ConversationList({ activeId, onSelect }: ConversationListProps) {
@@ -344,9 +361,7 @@ export function ConversationList({ activeId, onSelect }: ConversationListProps) 
                             : "text-muted-foreground"
                         }`}
                       >
-                        {conversation.lastMessage && (conversation.lastMessage.recalled || recalledIds.has(conversation.lastMessage.id))
-                          ? "Tin nhắn đã được thu hồi"
-                          : conversation.lastMessage?.content || "Bắt đầu cuộc trò chuyện…"}
+                        {getMessagePreview(conversation.lastMessage, recalledIds)}
                       </p>
                       {conversation.unreadCount > 0 && (
                         <span className="shrink-0 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white text-[9px] font-bold flex items-center justify-center">
