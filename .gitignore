@@ -38,7 +38,8 @@ README.md
 docs
 
 # CI/CD
-.github
+.github/*
+!.github/workflows/
 .gitlab-ci.yml
 
 # Khác
