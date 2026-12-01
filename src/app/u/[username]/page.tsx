@@ -7,6 +7,7 @@ import {
   Ban,
   Camera,
   Copy,
+  Clock,
   Film,
   Flag,
   Globe,
@@ -45,6 +46,8 @@ import { userService } from "@/services/user.service"
 import { contentService } from "@/services/content.service"
 import { chatService } from "@/services/chat.service"
 import { getErrorMessage } from "@/lib/api"
+import { formatFollowLabel } from "@/lib/follow"
+import { useFollowRelation } from "@/hooks/use-follow-relation"
 import type { NoteResponse, UserProfileResponse } from "@/types/user.type"
 import type { HighlightResponse } from "@/types/content.type"
 import { isVideoMedia, resolveStorageUrl, safePoster } from "@/lib/media"
@@ -67,7 +70,7 @@ export default function PublicUserProfilePage({
   const resolvedParams = params instanceof Promise ? use(params) : params
   const usernameParam = decodeURIComponent(resolvedParams?.username || "")
 
-  const { user: currentUser, isAuthenticated, refreshUser } = useAuth()
+  const { user: currentUser, isAuthenticated, isLoading: authLoading, refreshUser } = useAuth()
   const { openLoginModal } = useLoginModal()
   const router = useRouter()
 
@@ -79,8 +82,6 @@ export default function PublicUserProfilePage({
   const [followingCount, setFollowingCount] = useState(0)
   const [isLoading, setIsLoading] = useState(true)
   const [isNotFound, setIsNotFound] = useState(false)
-  const [followStatus, setFollowStatus] = useState<"NONE" | "FOLLOWING" | "PENDING">("NONE")
-  const [isFollowSubmitting, setIsFollowSubmitting] = useState(false)
   const [isBlocked, setIsBlocked] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [isBlocking, setIsBlocking] = useState(false)
@@ -98,11 +99,24 @@ export default function PublicUserProfilePage({
     )
   )
 
+  const viewerId = !authLoading && isAuthenticated ? currentUser?.id : undefined
+  const targetId = profile?.username.toLowerCase() === usernameParam.toLowerCase() ? profile.id : undefined
+  const relation = useFollowRelation(viewerId, targetId)
+  const followStatus = relation.status
+  const isFollowing = followStatus === "FOLLOWING"
+  const isPrivateLocked = Boolean(profile?.privateAccount && followStatus !== "FOLLOWING" && !isOwnProfile)
+  const profileLoad = React.useRef(0)
+
   const loadUser = useCallback(async () => {
+    if (authLoading) return
+    const version = ++profileLoad.current
     setIsLoading(true)
     setLoadError(null)
+    setIsNotFound(false)
+    setIsBlocked(false)
     try {
       const data = await userService.getPublicProfile(usernameParam)
+      if (version !== profileLoad.current) return
       if (!data || !data.id) {
         setIsNotFound(true)
         return
@@ -121,101 +135,29 @@ export default function PublicUserProfilePage({
       }
 
       setProfile(data)
+      setNote(null)
+      setHighlights([])
+      setUserPosts([])
+      setTotalPosts(0)
+      setFollowersCount(0)
+      setFollowingCount(0)
+      setActiveHighlightId(null)
+      setFollowDialogMode(null)
 
       if (data.username && usernameParam.toLowerCase() !== data.username.toLowerCase()) {
         window.history.replaceState(null, "", `/u/${data.username}`)
       }
 
-      if (data.id) {
-        // Lấy ghi chú 24h nếu có
-        userService
-          .getNote(data.id)
-          .then((n) => setNote(n))
-          .catch(() => {})
-
-        // Lấy danh sách tin nổi bật (highlights) của user
-        contentService
-          .getUserHighlights(data.id)
-          .then((hl) => setHighlights(hl || []))
-          .catch(() => {})
-
-        // Lấy danh sách bài viết thực tế của user
-        contentService
-          .getUserPosts(data.id, 0, 30)
-          .then((page) => {
-            const items = page.content || []
-            setUserPosts(
-              items.map((p) => {
-                const firstMedia = p.mediaItems?.[0]
-                const rawMedia = firstMedia?.mediaUrl || p.mediaUrl || ""
-                const media = resolveStorageUrl(rawMedia, "/profile.jpg")
-                const isVideo =
-                  isVideoMedia(rawMedia, firstMedia?.mediaType) ||
-                  p.contentType === "REEL" ||
-                  p.contentType === "VIDEO"
-                const rawThumb = firstMedia?.thumbnailUrl
-                const poster = safePoster(
-                  rawThumb ? resolveStorageUrl(rawThumb) : undefined,
-                  media
-                )
-
-                return {
-                  id: p.id,
-                  image: isVideo ? poster : poster || media || "/profile.jpg",
-                  videoUrl: isVideo ? media : undefined,
-                  likes: p.likeCount ?? 0,
-                  comments: p.commentCount ?? 0,
-                  contentType: p.contentType || (p.mediaItems && p.mediaItems.length > 1 ? "CAROUSEL" : isVideo ? "VIDEO" : "POST"),
-                  mediaCount: p.mediaItems?.length || 1,
-                }
-              })
-            )
-            setTotalPosts(typeof page.totalElements === "number" ? page.totalElements : items.length)
-          })
-          .catch(() => {
-            setUserPosts([])
-            setTotalPosts(0)
-          })
-
-        // Kiểm tra xem currentUser đã follow user này chưa
-        if (isAuthenticated && currentUser?.id !== data.id) {
-          contentService
-            .getFollowing(0, 100)
-            .then((res) => {
-              const isFollowingUser = (res.content || []).some(
-                (f) => f.followingId === data.id
-              )
-              if (isFollowingUser) {
-                setFollowStatus("FOLLOWING")
-              }
-            })
-            .catch(() => {})
-
-          // Kiểm tra xem đã chặn user này chưa
-          userService
-            .getBlockedUsers(0, 50)
-            .then((res) => {
-              const blocked = (res.content || []).some((b) => b.userId === data.id)
-              if (blocked) {
-                // Chủ tài khoản đã chặn người này → ẩn hồ sơ hoàn toàn (404)
-                setIsBlocked(true)
-                setIsNotFound(true)
-              }
-            })
-            .catch(() => {})
+      if (viewerId && !isSelf) {
+        const blockedList = await userService.getBlockedUsers(0, 50).catch(() => null)
+        if (version !== profileLoad.current) return
+        if (blockedList?.content?.some((item) => item.userId === data.id)) {
+          setIsBlocked(true)
+          setIsNotFound(true)
         }
-
-        // Lấy số lượng followers và following thực tế của user (cả khi xem mình hoặc người khác)
-        contentService
-          .getFollowers(0, 1, data.id)
-          .then((res) => setFollowersCount(res.totalElements ?? res.content?.length ?? 0))
-          .catch(() => {})
-        contentService
-          .getFollowing(0, 1, data.id)
-          .then((res) => setFollowingCount(res.totalElements ?? res.content?.length ?? 0))
-          .catch(() => {})
       }
     } catch (err) {
+      if (version !== profileLoad.current) return
       // Chỉ 404 mới là "không tìm thấy". Lỗi token/network không được giả làm 404
       // vì người dùng sẽ tưởng tài khoản không tồn tại.
       const status = (err as { response?: { status?: number } })?.response?.status
@@ -227,33 +169,63 @@ export default function PublicUserProfilePage({
         )
       }
     } finally {
-      setIsLoading(false)
+      if (version === profileLoad.current) setIsLoading(false)
     }
-  }, [usernameParam, isAuthenticated, currentUser?.id])
+  }, [usernameParam, authLoading, viewerId, currentUser?.id, currentUser?.username])
 
   useEffect(() => {
-    loadUser()
+    void loadUser()
+    return () => { ++profileLoad.current }
+  }, [loadUser])
 
-    const handleFollowUpdated = (e: Event) => {
-      const customEvent = e as CustomEvent<{ userId?: string; username?: string; following?: boolean }>
-      if (
-        (profile?.id && customEvent.detail?.userId === profile.id) ||
-        (profile?.username && customEvent.detail?.username?.toLowerCase() === profile.username.toLowerCase())
-      ) {
-        if (typeof customEvent.detail.following === "boolean") {
-          setFollowStatus(customEvent.detail.following ? "FOLLOWING" : "NONE")
-          setFollowersCount((prev) =>
-            customEvent.detail.following ? prev + 1 : Math.max(0, prev - 1)
-          )
+  useEffect(() => {
+    if (!targetId || authLoading || isNotFound || isBlocked || isLoading) return
+    let active = true
+    if (isPrivateLocked) {
+      setNote(null)
+      setHighlights([])
+      setUserPosts([])
+      setActiveHighlightId(null)
+      setFollowDialogMode(null)
+    } else {
+      userService.getNote(targetId).then(note => { if (active) setNote(note) }).catch(() => { if (active) setNote(null) })
+      contentService.getUserHighlights(targetId).then(items => { if (active) setHighlights(items || []) }).catch(() => { if (active) setHighlights([]) })
+    }
+    contentService.getUserPosts(targetId, 0, 30).then(page => {
+      if (!active) return
+      const items = page.content || []
+      setTotalPosts(page.totalElements ?? items.length)
+      if (isPrivateLocked) return
+      setUserPosts(items.map(p => {
+        const firstMedia = p.mediaItems?.[0]
+        const rawMedia = firstMedia?.mediaUrl || p.mediaUrl || ""
+        const media = resolveStorageUrl(rawMedia, "/profile.jpg")
+        const isVideo = isVideoMedia(rawMedia, firstMedia?.mediaType) || p.contentType === "REEL" || p.contentType === "VIDEO"
+        const poster = safePoster(firstMedia?.thumbnailUrl ? resolveStorageUrl(firstMedia.thumbnailUrl) : undefined, media)
+        return {
+          id: p.id,
+          image: isVideo ? poster : poster || media || "/profile.jpg",
+          videoUrl: isVideo ? media : undefined,
+          likes: p.likeCount ?? 0,
+          comments: p.commentCount ?? 0,
+          contentType: p.contentType || (p.mediaItems && p.mediaItems.length > 1 ? "CAROUSEL" : isVideo ? "VIDEO" : "POST"),
+          mediaCount: p.mediaItems?.length || 1,
         }
-      }
-    }
+      }))
+    }).catch(() => { if (active) setUserPosts([]) })
+    return () => { active = false }
+  }, [targetId, viewerId, authLoading, isPrivateLocked, isNotFound, isBlocked, isLoading])
 
-    window.addEventListener("snapgram:follow-updated", handleFollowUpdated)
-    return () => {
-      window.removeEventListener("snapgram:follow-updated", handleFollowUpdated)
-    }
-  }, [loadUser, profile?.id, profile?.username])
+  useEffect(() => {
+    if (!targetId || authLoading || isNotFound || isBlocked || isLoading) return
+    let active = true
+    contentService.getFollowCounts(targetId).then(counts => {
+      if (!active) return
+      setFollowersCount(counts.followersCount ?? 0)
+      setFollowingCount(counts.followingCount ?? 0)
+    }).catch(() => {})
+    return () => { active = false }
+  }, [targetId, viewerId, authLoading, isNotFound, isBlocked, isLoading, isFollowing])
 
   const requireAuth = (action: () => void) => {
     if (!isAuthenticated) {
@@ -265,64 +237,20 @@ export default function PublicUserProfilePage({
 
   const handleToggleFollow = () => {
     requireAuth(async () => {
-      if (isOwnProfile) {
-        toast.error("Bạn không thể tự theo dõi chính mình.")
+      if (!profile || isOwnProfile) return
+      if (relation.phase === "error") {
+        await relation.refresh()
         return
       }
-      if (!profile?.id) {
-        return
-      }
-
-      setIsFollowSubmitting(true)
       try {
-        if (followStatus === "NONE") {
-          const res = await contentService.followUser(profile.id)
-          if (res.status === "PENDING") {
-            setFollowStatus("PENDING")
-            toast.info(`Đã gửi yêu cầu theo dõi @${profile.username}`)
-          } else {
-            setFollowStatus("FOLLOWING")
-            setFollowersCount((prev) => prev + 1)
-            toast.success(`Đã theo dõi @${profile.username}`)
-          }
-          if (typeof window !== "undefined") {
-            window.dispatchEvent(
-              new CustomEvent("snapgram:follow-updated", {
-                detail: { userId: profile.id, username: profile.username, following: true },
-              })
-            )
-          }
-        } else {
-          await contentService.unfollowUser(profile.id)
-          setFollowStatus("NONE")
-          setFollowersCount((prev) => Math.max(0, prev - 1))
-          toast.success(`Đã hủy theo dõi @${profile.username}`)
-          if (typeof window !== "undefined") {
-            window.dispatchEvent(
-              new CustomEvent("snapgram:follow-updated", {
-                detail: { userId: profile.id, username: profile.username, following: false },
-              })
-            )
-          }
+        const next = await relation.toggle(profile.username)
+        if (next === "PENDING") toast.info("Đã gửi yêu cầu theo dõi.")
+        else if (next === "FOLLOWING") toast.success("Đang theo dõi.")
+        else if (next === "NONE" && followStatus !== "NONE") {
+          toast.success(followStatus === "PENDING" ? "Đã hủy yêu cầu theo dõi." : "Đã bỏ theo dõi.")
         }
-      } catch (err: any) {
-        const status = err?.response?.status
-        const msg = err?.response?.data?.message || err?.message || ""
-        if (followStatus === "NONE" && (status === 409 || msg.includes("Already following"))) {
-          setFollowStatus("FOLLOWING")
-          toast.success(`Đang theo dõi @${profile.username}`)
-          if (typeof window !== "undefined") {
-            window.dispatchEvent(
-              new CustomEvent("snapgram:follow-updated", {
-                detail: { userId: profile.id, username: profile.username, following: true },
-              })
-            )
-          }
-        } else {
-          toast.error(getErrorMessage(err, "Không thể cập nhật theo dõi."))
-        }
-      } finally {
-        setIsFollowSubmitting(false)
+      } catch (error) {
+        toast.error(getErrorMessage(error, "Không thể cập nhật theo dõi."))
       }
     })
   }
@@ -344,7 +272,6 @@ export default function PublicUserProfilePage({
         } else {
           await userService.blockUser(profile.id)
           setIsBlocked(true)
-          setFollowStatus("NONE")
           toast.success(`Đã chặn @${profile.username}`)
           setIsNotFound(true)
           window.dispatchEvent(
@@ -456,7 +383,7 @@ export default function PublicUserProfilePage({
             <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6 sm:gap-12">
               {/* Avatar + Note */}
               <div className="relative shrink-0 pt-3">
-                {note?.content && (
+                {!isPrivateLocked && note?.content && (
                   <div className="absolute -top-2 left-1/2 -translate-x-1/2 z-10 max-w-[140px] px-3 py-1 rounded-2xl bg-card border border-border shadow-md text-[11px] text-foreground truncate">
                     {note.content}
                   </div>
@@ -500,32 +427,36 @@ export default function PublicUserProfilePage({
                       </Button>
                     ) : (
                       <>
-                        {/* Nút 1: Theo dõi / Đang theo dõi / Đã gửi yêu cầu */}
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={isFollowSubmitting}
-                          variant={followStatus !== "NONE" ? "secondary" : "default"}
-                          onClick={handleToggleFollow}
-                          className="text-xs h-8 px-5 font-semibold"
-                        >
-                          {followStatus === "FOLLOWING"
-                            ? "Đang theo dõi"
-                            : followStatus === "PENDING"
-                            ? "Đã gửi yêu cầu"
-                            : "Theo dõi"}
-                        </Button>
+                        {followStatus === "PENDING" && relation.phase !== "error" ? (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button type="button" size="sm" variant="secondary"
+                                disabled={relation.busy || relation.phase === "loading"}
+                                className="h-9 rounded-lg px-4 text-xs font-semibold">
+                                <Clock className="size-3.5" /> Đã gửi yêu cầu
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="start">
+                              <DropdownMenuItem onSelect={handleToggleFollow}>Hủy yêu cầu</DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        ) : (
+                          <Button type="button" size="sm"
+                            disabled={authLoading || relation.busy || relation.phase === "loading"}
+                            variant={relation.phase !== "ready" || followStatus === "FOLLOWING" ? "secondary" : "default"}
+                            onClick={handleToggleFollow}
+                            className="h-9 rounded-lg px-4 text-xs font-semibold"
+                          >
+                            {relation.busy && <Loader2 className="size-3.5 animate-spin" />}
+                            {relation.phase === "error" ? (followStatus ? `${formatFollowLabel(followStatus, profile?.privateAccount ? "Yêu cầu theo dõi" : "Theo dõi")} · Thử lại` : "Thử lại") :
+                              relation.phase === "loading" && !followStatus ? "Đang kiểm tra…" :
+                                formatFollowLabel(followStatus ?? "NONE", profile?.privateAccount ? "Yêu cầu theo dõi" : "Theo dõi")}
+                          </Button>
+                        )}
 
-                        {/* Nút 2: Nhắn tin */}
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          onClick={handleMessageClick}
-                          className="text-xs h-8 px-4 gap-1.5 font-semibold"
-                        >
-                          <Send className="w-3.5 h-3.5 -rotate-12" />
-                          <span>Nhắn tin</span>
+                        <Button type="button" size="sm" variant="outline" onClick={handleMessageClick}
+                          className="h-9 rounded-lg px-4 text-xs font-semibold">
+                          <Send className="size-3.5" /> Nhắn tin
                         </Button>
 
                         {/* Nút 3: Menu tùy chọn ba chấm (Chặn, Báo cáo, Copy Link) */}
@@ -603,16 +534,22 @@ export default function PublicUserProfilePage({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setFollowDialogMode("followers")}
-                    className="hover:opacity-80 transition cursor-pointer text-left"
+                    disabled={isPrivateLocked}
+                    onClick={() => !isPrivateLocked && setFollowDialogMode("followers")}
+                    className={`text-left transition ${
+                      isPrivateLocked ? "cursor-default" : "hover:opacity-80 cursor-pointer"
+                    }`}
                   >
                     <span className="font-semibold">{followersCount.toLocaleString("vi-VN")}</span>{" "}
                     <span className="text-muted-foreground">người theo dõi</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setFollowDialogMode("following")}
-                    className="hover:opacity-80 transition cursor-pointer text-left"
+                    disabled={isPrivateLocked}
+                    onClick={() => !isPrivateLocked && setFollowDialogMode("following")}
+                    className={`text-left transition ${
+                      isPrivateLocked ? "cursor-default" : "hover:opacity-80 cursor-pointer"
+                    }`}
                   >
                     <span className="font-semibold">{followingCount.toLocaleString("vi-VN")}</span>{" "}
                     <span className="text-muted-foreground">đang theo dõi</span>
@@ -661,7 +598,7 @@ export default function PublicUserProfilePage({
             </div>
 
             {/* Story Highlights */}
-            {highlights.length > 0 && (
+            {!isPrivateLocked && highlights.length > 0 && (
               <div className="flex items-center gap-6 overflow-x-auto pb-2 scrollbar-none">
                 {highlights.map((item) => (
                   <div

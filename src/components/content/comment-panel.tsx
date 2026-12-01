@@ -72,6 +72,8 @@ interface CommentPanelProps {
   initialCount?: number
   /** Gọi khi số lượng bình luận thay đổi (thêm/xoá) để đồng bộ badge bên ngoài */
   onCountChange?: (count: number) => void
+  /** Gọi sau khi API thêm hoặc xoá bình luận thành công. */
+  onMutationSuccess?: (delta: 1 | -1) => void
   onClose?: () => void
   fromInterceptedRoute?: boolean
   className?: string
@@ -86,6 +88,7 @@ export function CommentPanel({
   postAuthorId,
   initialCount = 0,
   onCountChange,
+  onMutationSuccess,
   onClose,
   fromInterceptedRoute,
   className = "",
@@ -219,6 +222,7 @@ export function CommentPanel({
       }
 
       notifyCount(1)
+      onMutationSuccess?.(1)
       setInput("")
       setReplyingTo(null)
       requestAnimationFrame(() => {
@@ -311,6 +315,7 @@ export function CommentPanel({
         setComments((prev) => prev.filter((i) => i.id !== comment.id))
       }
       notifyCount(-1)
+      onMutationSuccess?.(-1)
       toast.success("Đã xoá bình luận.")
     } catch (err) {
       toast.error(getErrorMessage(err, "Không thể xoá bình luận."))

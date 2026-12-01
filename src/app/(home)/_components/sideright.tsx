@@ -8,37 +8,56 @@ import { useAuth } from "@/hooks/use-auth"
 import { useLoginModal } from "@/components/providers/login-modal-provider"
 import { userService } from "@/services/user.service"
 import { feedService } from "@/services/feed.service"
-import { contentService } from "@/services/content.service"
 import { resolveStorageUrl } from "@/lib/media"
+import { Clock } from "lucide-react"
+import { formatFollowLabel } from "@/lib/follow"
+import { useFollowRelation } from "@/hooks/use-follow-relation"
 import type { UserProfileResponse } from "@/types/user.type"
+
+function SuggestedFollowButton({ suggestion }: { suggestion: UserProfileResponse }) {
+  const { user, isAuthenticated, isLoading } = useAuth()
+  const { openLoginModal } = useLoginModal()
+  const relation = useFollowRelation(!isLoading && isAuthenticated ? user?.id : undefined, suggestion.id)
+  const { status, phase, busy } = relation
+  const label = formatFollowLabel(status ?? "NONE", suggestion.privateAccount ? "Yêu cầu theo dõi" : "Theo dõi")
+  return (
+    <button type="button"
+      disabled={isLoading || phase === "loading" || busy}
+      title={status === "PENDING" && phase === "ready" ? "Hủy yêu cầu theo dõi" : undefined}
+      aria-label={status === "PENDING" && phase === "ready" ? "Đã gửi yêu cầu — Hủy yêu cầu theo dõi" : undefined}
+      onClick={async () => {
+        if (!isAuthenticated) return openLoginModal()
+        if (phase === "error") return void relation.refresh()
+        try {
+          const next = await relation.toggle(suggestion.username)
+          if (next === "NONE" && status === "PENDING") toast.success("Đã hủy yêu cầu theo dõi.")
+        } catch {
+          toast.error("Không thể cập nhật theo dõi.")
+        }
+      }}
+      className={`inline-flex items-center gap-1 shrink-0 rounded-sm text-xs font-semibold transition disabled:opacity-60 ${
+        status && status !== "NONE" ? "text-muted-foreground hover:text-foreground" : "text-blue-700 hover:text-blue-800 dark:text-blue-400"
+      }`}
+    >
+      {status === "PENDING" && <Clock className="size-3" />}
+      {phase === "error" ? (status ? `${label} · Thử lại` : "Thử lại") :
+        (isLoading || phase === "loading") && !status ? "Đang kiểm tra…" : label}
+    </button>
+  )
+}
 
 const Sideright = () => {
   const { user, isAuthenticated, isLoading } = useAuth()
   const { openLoginModal } = useLoginModal()
-
   const [suggestions, setSuggestions] = useState<UserProfileResponse[]>([])
-  const [followedMap, setFollowedMap] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
     let active = true
 
     const loadSuggestions = async () => {
       try {
-        let followedIds = new Set<string>()
-        let blockedIds = new Set<string>()
-
-        if (isAuthenticated) {
-          const [fRes, bRes] = await Promise.allSettled([
-            contentService.getFollowing(0, 100),
-            userService.getBlockedUsers(0, 100),
-          ])
-          if (fRes.status === "fulfilled") {
-            followedIds = new Set((fRes.value.content || []).map((f) => f.followingId))
-          }
-          if (bRes.status === "fulfilled") {
-            blockedIds = new Set((bRes.value.content || []).map((b) => b.userId))
-          }
-        }
+        const blocked = isAuthenticated ? await userService.getBlockedUsers(0, 100).catch(() => null) : null
+        const blockedIds = new Set(blocked?.content?.map(item => item.userId) ?? [])
 
         let suggestedProfiles: UserProfileResponse[] = []
 
@@ -48,7 +67,7 @@ const Sideright = () => {
             if (feedSuggestions && feedSuggestions.length > 0) {
               const uids = feedSuggestions
                 .map((s) => s.userId)
-                .filter((id) => !followedIds.has(id) && !blockedIds.has(id))
+                .filter((id) => !blockedIds.has(id))
               if (uids.length > 0) {
                 suggestedProfiles = await userService.getUsersBatch(uids)
               }
@@ -65,41 +84,21 @@ const Sideright = () => {
 
         if (!active) return
 
-        // Loại bỏ chính mình, người ĐÃ theo dõi, người ĐÃ chặn, và tài khoản không phải USER khỏi danh sách gợi ý
         const filtered = suggestedProfiles.filter(
           (item) =>
             item.id !== user?.id &&
             item.username?.toLowerCase() !== user?.username?.toLowerCase() &&
-            (!item.id || (!followedIds.has(item.id) && !blockedIds.has(item.id))) &&
+            (item.id && !blockedIds.has(item.id)) &&
             (!item.role || item.role.toUpperCase() === "USER")
         )
 
-        const list = filtered.slice(0, 5)
-        setSuggestions(list)
-
-        const nextMap: Record<string, boolean> = {}
-        list.forEach((s) => {
-          if (s.id && followedIds.has(s.id)) {
-            nextMap[s.username] = true
-          }
-        })
-        setFollowedMap((prev) => ({ ...prev, ...nextMap }))
+        setSuggestions(filtered.slice(0, 5))
       } catch {
         if (active) setSuggestions([])
       }
     }
 
     loadSuggestions()
-
-    const handleFollowUpdated = (e: Event) => {
-      const customEvent = e as CustomEvent<{ userId?: string; username?: string; following?: boolean }>
-      if (customEvent.detail?.username && typeof customEvent.detail.following === "boolean") {
-        setFollowedMap((prev) => ({
-          ...prev,
-          [customEvent.detail.username!]: customEvent.detail.following!,
-        }))
-      }
-    }
 
     const handleBlockUpdated = (e: Event) => {
       const customEvent = e as CustomEvent<{ userId?: string; username?: string; blocked?: boolean }>
@@ -108,84 +107,13 @@ const Sideright = () => {
       }
     }
 
-    window.addEventListener("snapgram:follow-updated", handleFollowUpdated)
     window.addEventListener("snapgram:block-updated", handleBlockUpdated)
 
     return () => {
       active = false
-      window.removeEventListener("snapgram:follow-updated", handleFollowUpdated)
       window.removeEventListener("snapgram:block-updated", handleBlockUpdated)
     }
   }, [user?.id, user?.username, isAuthenticated])
-
-  const handleToggleFollow = async (sug: UserProfileResponse) => {
-    if (!isAuthenticated) {
-      openLoginModal()
-      return
-    }
-
-    if (
-      (sug.id && user?.id && sug.id === user.id) ||
-      (sug.username && user?.username && sug.username.toLowerCase() === user.username.toLowerCase())
-    ) {
-      toast.error("Bạn không thể tự theo dõi chính mình.")
-      return
-    }
-
-    const currentFollowing = Boolean(followedMap[sug.username])
-    const nextState = !currentFollowing
-    setFollowedMap((prev) => ({ ...prev, [sug.username]: nextState }))
-
-    const isRealUuid = sug.id && !sug.id.startsWith("s")
-    if (isRealUuid) {
-      try {
-        if (nextState) {
-          const res = await contentService.followUser(sug.id)
-          if (res.status === "PENDING") {
-            toast.info(`Đã gửi yêu cầu theo dõi @${sug.username}`)
-          } else {
-            toast.success(`Đã theo dõi @${sug.username}`)
-          }
-        } else {
-          await contentService.unfollowUser(sug.id)
-          toast.success(`Đã hủy theo dõi @${sug.username}`)
-        }
-
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(
-            new CustomEvent("snapgram:follow-updated", {
-              detail: { userId: sug.id, username: sug.username, following: nextState },
-            })
-          )
-        }
-      } catch (err: any) {
-        // Nếu lỗi 409 (đã theo dõi từ trước), giữ nguyên trạng thái đang theo dõi
-        const status = err?.response?.status
-        const msg = err?.response?.data?.message || err?.message || ""
-        if (nextState && (status === 409 || msg.includes("Already following"))) {
-          setFollowedMap((prev) => ({ ...prev, [sug.username]: true }))
-          toast.success(`Đang theo dõi @${sug.username}`)
-          if (typeof window !== "undefined") {
-            window.dispatchEvent(
-              new CustomEvent("snapgram:follow-updated", {
-                detail: { userId: sug.id, username: sug.username, following: true },
-              })
-            )
-          }
-        } else {
-          // Rollback optimistic update on real error
-          setFollowedMap((prev) => ({ ...prev, [sug.username]: currentFollowing }))
-          toast.error("Không thể cập nhật theo dõi.")
-        }
-      }
-    } else {
-      if (nextState) {
-        toast.success(`Đã theo dõi @${sug.username}`)
-      } else {
-        toast.success(`Đã hủy theo dõi @${sug.username}`)
-      }
-    }
-  }
 
   return (
     <aside className="max-[1160px]:hidden ps-16 pt-8 w-[319px]">
@@ -251,9 +179,7 @@ const Sideright = () => {
               </Link>
             </div>
 
-            {suggestions.map((sug) => {
-              const isFollowed = Boolean(followedMap[sug.username])
-              return (
+            {suggestions.map((sug) => (
                 <div
                   key={sug.id || sug.username}
                   className="flex flex-row justify-between items-center gap-2"
@@ -277,20 +203,9 @@ const Sideright = () => {
                     </div>
                   </Link>
 
-                  <button
-                    type="button"
-                    onClick={() => handleToggleFollow(sug)}
-                    className={`font-semibold text-xs transition duration-75 shrink-0 ${
-                      isFollowed
-                        ? "text-muted-foreground hover:text-foreground"
-                        : "text-blue-500 hover:opacity-80"
-                    }`}
-                  >
-                    {isFollowed ? "Đang theo dõi" : "Theo dõi"}
-                  </button>
+                  <SuggestedFollowButton suggestion={sug} />
                 </div>
-              )
-            })}
+            ))}
           </div>
         )}
       </div>

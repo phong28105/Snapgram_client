@@ -39,6 +39,13 @@ import { MediaPicker, type PickedMedia } from "@/components/ui/media-picker"
 import { UploadProgressCard } from "@/components/ui/upload-progress-card"
 import { useMediaUpload } from "@/hooks/use-media-upload"
 import { resolveStorageUrl } from "@/lib/media"
+import {
+  dispatchFollowUpdated,
+  formatFollowLabel,
+  normalizeFollowStatus,
+  updateFollowRelation,
+  type FollowRelationState,
+} from "@/lib/follow"
 import { toast } from "sonner"
 import type { CommentMediaType, CommentResponse, PostResponse, ReportTargetType } from "@/types/content.type"
 
@@ -116,7 +123,9 @@ export default function PostPage({
   const [commentInput, setCommentInput] = useState("")
   const { uploading: commentUpload, upload: uploadCommentImage } = useMediaUpload()
   const isUploadingMedia = Boolean(commentUpload)
-  const [isFollowing, setIsFollowing] = useState(false)
+  const [followStatus, setFollowStatus] = useState<FollowRelationState>("NONE")
+  const [isFollowPending, setIsFollowPending] = useState(false)
+  const followInFlight = React.useRef(false)
 
   // Edit & Report Modals
   const [isEditOpen, setIsEditOpen] = useState(false)
@@ -139,6 +148,12 @@ export default function PostPage({
 
       if (isAuthenticated) {
         contentService.interactPost(postId, { type: "VIEW" }).catch(() => {})
+        if (p.authorId && p.authorId !== user?.id) {
+          contentService
+            .getFollowStatus(p.authorId)
+            .then((st) => setFollowStatus(normalizeFollowStatus(st)))
+            .catch(() => {})
+        }
       }
 
       const rootRes = await contentService.getRootComments(postId, 0, 30)
@@ -447,18 +462,26 @@ export default function PostPage({
         toast.error("Bạn không thể tự theo dõi chính mình.")
         return
       }
-      const next = !isFollowing
-      setIsFollowing(next)
-      if (postData?.authorId) {
-        try {
-          if (next) {
-            await contentService.followUser(postData.authorId)
-          } else {
-            await contentService.unfollowUser(postData.authorId)
-          }
-        } catch {
-          // Optimistic
-        }
+      const authorId = postData?.authorId
+      if (!authorId || followInFlight.current) return
+      const prevStatus = followStatus
+      followInFlight.current = true
+      setIsFollowPending(true)
+      try {
+        const nextStatus = await updateFollowRelation(authorId, prevStatus)
+        setFollowStatus(nextStatus)
+        dispatchFollowUpdated({
+          userId: authorId,
+          username: authorUsername,
+          status: nextStatus,
+          prevStatus,
+          source: "post-page",
+        })
+      } catch {
+        // Leave the last known status in place.
+      } finally {
+        followInFlight.current = false
+        setIsFollowPending(false)
       }
     })
   }
@@ -539,13 +562,14 @@ export default function PostPage({
                       <button
                         type="button"
                         onClick={handleToggleFollowAuthor}
-                        className={`font-semibold transition ${
-                          isFollowing
-                            ? "text-muted-foreground hover:text-foreground"
-                            : "text-primary hover:opacity-80"
+                        disabled={isFollowPending}
+                        className={`font-semibold transition disabled:cursor-wait disabled:opacity-60 ${
+                          followStatus !== "NONE"
+                            ? "text-muted-foreground enabled:hover:text-foreground"
+                            : "text-blue-700 dark:text-blue-400 enabled:hover:underline"
                         }`}
                       >
-                        {isFollowing ? "Đang theo dõi" : "Theo dõi"}
+                        {formatFollowLabel(followStatus)}
                       </button>
                     </>
                   )}

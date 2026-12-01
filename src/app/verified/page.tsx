@@ -24,7 +24,12 @@ import { useAuth } from "@/hooks/use-auth"
 import { useLoginModal } from "@/components/providers/login-modal-provider"
 import { paymentService } from "@/services/payment.service"
 import { getErrorMessage } from "@/lib/api"
-import { formatPaymentAmount, formatPaymentProvider, isPaypalApprovalUrl } from "@/lib/payment"
+import {
+  formatPaymentAmount,
+  formatPaymentProvider,
+  isPaypalApprovalUrl,
+  PAYMENT_PROVIDER_LOGO,
+} from "@/lib/payment"
 import { BLUE_TICK_BENEFITS, BLUE_TICK_PRODUCT, formatBlueTickExpiry } from "@/lib/verified"
 import type {
   PaymentOrderResponse,
@@ -33,27 +38,24 @@ import type {
   PaypalOptionsResponse,
 } from "@/types/payment.type"
 
-const PROVIDERS: { id: PaymentProvider; name: string; description: string; badgeClass: string; mark: string }[] = [
+const PROVIDERS: { id: PaymentProvider; name: string; description: string; logo: string }[] = [
   {
     id: "MOMO",
     name: "MoMo",
     description: "Ví điện tử MoMo",
-    badgeClass: "bg-pink-500",
-    mark: "MoMo",
+    logo: PAYMENT_PROVIDER_LOGO.MOMO,
   },
   {
     id: "VNPAY",
     name: "VNPAY",
     description: "Cổng thanh toán VNPAY",
-    badgeClass: "bg-blue-600",
-    mark: "VN",
+    logo: PAYMENT_PROVIDER_LOGO.VNPAY,
   },
   {
     id: "PAYPAL",
     name: "PayPal",
     description: "Thanh toán quốc tế bằng USD",
-    badgeClass: "bg-blue-800",
-    mark: "PP",
+    logo: PAYMENT_PROVIDER_LOGO.PAYPAL,
   },
 ]
 
@@ -310,10 +312,12 @@ export default function VerifiedPage() {
                         : "border-border hover:border-foreground/20 hover:bg-muted/40"
                     }`}
                   >
-                    <span
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[10px] font-bold text-white ${item.badgeClass}`}
-                    >
-                      {item.mark}
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-white p-1.5 overflow-hidden">
+                      <img
+                        src={item.logo}
+                        alt={item.name}
+                        className="h-full w-full object-contain"
+                      />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block text-sm font-semibold">{item.name}</span>
