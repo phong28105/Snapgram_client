@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useCallback, useEffect, useMemo, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Loader2, MessageCircle, Search, UserPlus } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/hooks/use-auth"
@@ -9,8 +9,9 @@ import { chatService } from "@/services/chat.service"
 import { contentService } from "@/services/content.service"
 import { userService } from "@/services/user.service"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
+import { resolveStorageUrl } from "@/lib/media"
 import { formatRelativeTime } from "@/lib/time"
-import type { ChatConversation } from "@/types/chat.type"
+import type { ChatConversation, ChatMessage } from "@/types/chat.type"
 import type { UserProfileResponse } from "@/types/user.type"
 
 interface ConversationListProps {
@@ -18,9 +19,28 @@ interface ConversationListProps {
   onSelect: (conversationId: string) => void
 }
 
+function getMessagePreview(message: ChatMessage | undefined, recalledIds: ReadonlySet<string>) {
+  if (!message) return "Bắt đầu cuộc trò chuyện…"
+  if (message.recalled || recalledIds.has(message.id)) return "Tin nhắn đã được thu hồi"
+  if (message.content?.trim()) return message.content
+
+  switch (message.type) {
+    case "IMAGE":
+      return "Đã gửi ảnh"
+    case "GIF":
+      return "Đã gửi GIF"
+    case "STICKER":
+      return "Đã gửi nhãn dán"
+    default:
+      return "Tin nhắn"
+  }
+}
+
 export function ConversationList({ activeId, onSelect }: ConversationListProps) {
   const { user } = useAuth()
-  const { lastEvent, refreshUnread } = useChat()
+  const { lastEvent, refreshUnread, recalledIds, reconnectVersion } = useChat()
+  const loadVersion = useRef(0)
+  const handledEvent = useRef(0)
 
   const [conversations, setConversations] = useState<ChatConversation[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -30,6 +50,7 @@ export function ConversationList({ activeId, onSelect }: ConversationListProps) 
   const [isLoadingFollowing, setIsLoadingFollowing] = useState(false)
 
   const loadConversations = useCallback(async () => {
+    const version = ++loadVersion.current
     setIsLoading(true)
     try {
       const list = await chatService.getMyConversations()
@@ -45,21 +66,23 @@ export function ConversationList({ activeId, onSelect }: ConversationListProps) 
         seen.add(key)
         deduped.push(conversation)
       }
-      setConversations(deduped)
+      if (version === loadVersion.current) setConversations(deduped)
     } catch {
-      setConversations([])
+      // Keep the current list if a refresh fails.
     } finally {
-      setIsLoading(false)
+      if (version === loadVersion.current) setIsLoading(false)
     }
   }, [])
 
   useEffect(() => {
     void loadConversations()
-  }, [loadConversations])
+    return () => { loadVersion.current++ }
+  }, [loadConversations, recalledIds, reconnectVersion])
 
   // Tin mới → cập nhật preview + đưa hội thoại lên đầu
   useEffect(() => {
-    if (!lastEvent) return
+    if (!lastEvent || lastEvent.seq <= handledEvent.current) return
+    handledEvent.current = lastEvent.seq
     const { envelope } = lastEvent
     const data = envelope.data
     if (envelope.type !== "MESSAGE_CREATED" || !data?.message || !data.conversationId) return
@@ -244,7 +267,7 @@ export function ConversationList({ activeId, onSelect }: ConversationListProps) 
                   className="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-accent transition text-left"
                 >
                   <img
-                    src={result.avatarUrl || "/profile.jpg"}
+                    src={resolveStorageUrl(result.avatarUrl)}
                     alt={result.username}
                     className="w-9 h-9 rounded-full object-cover border border-border"
                   />
@@ -302,7 +325,7 @@ export function ConversationList({ activeId, onSelect }: ConversationListProps) 
                 conversation.partner?.username ||
                 conversation.name ||
                 "Hội thoại"
-              const avatar = conversation.partner?.avatarUrl || conversation.avatarUrl || "/profile.jpg"
+              const avatar = resolveStorageUrl(conversation.partner?.avatarUrl || conversation.avatarUrl)
               const isActive = conversation.id === activeId
               return (
                 <button
@@ -338,7 +361,7 @@ export function ConversationList({ activeId, onSelect }: ConversationListProps) 
                             : "text-muted-foreground"
                         }`}
                       >
-                        {conversation.lastMessage?.content || "Bắt đầu cuộc trò chuyện…"}
+                        {getMessagePreview(conversation.lastMessage, recalledIds)}
                       </p>
                       {conversation.unreadCount > 0 && (
                         <span className="shrink-0 min-w-[16px] h-4 px-1 rounded-full bg-primary text-primary-foreground text-[9px] font-bold flex items-center justify-center">

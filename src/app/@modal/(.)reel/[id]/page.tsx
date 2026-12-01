@@ -19,8 +19,10 @@ import { useAuth } from "@/hooks/use-auth"
 import { useLoginModal } from "@/components/providers/login-modal-provider"
 import { contentService } from "@/services/content.service"
 import { CommentPanel } from "@/components/content/comment-panel"
+import { TaggedText } from "@/components/content/tagged-text"
+import { deferDialogEscapeToTagComposer } from "@/components/content/tag-composer"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
-import { safePoster } from "@/lib/media"
+import { resolveStorageUrl, safePoster } from "@/lib/media"
 import { toast } from "sonner"
 import type { PostResponse } from "@/types/content.type"
 
@@ -184,17 +186,21 @@ export default function ReelModal({
   const authorName =
     postData?.authorId && user?.id === postData.authorId
       ? user.username
-      : postData?.authorUsername || postData?.authorId || "street_vibes"
-  const authorAvatar =
+      : postData?.authorUsername || (postData?.authorId ? `user_${postData.authorId.slice(0, 8)}` : "street_vibes")
+  const authorAvatar = resolveStorageUrl(
     postData?.authorId && user?.id === postData.authorId && user.avatarUrl
       ? user.avatarUrl
       : postData?.authorAvatarUrl || "/profile.jpg"
-  const mediaUrl =
+  )
+  const mediaUrl = resolveStorageUrl(
     postData?.mediaItems?.[0]?.mediaUrl ||
     postData?.mediaUrl ||
+    "/auth-image-1.webp",
     "/auth-image-1.webp"
+  )
+  const rawThumb = postData?.mediaItems?.[0]?.thumbnailUrl
   const mediaPoster = safePoster(
-    postData?.mediaItems?.[0]?.thumbnailUrl,
+    rawThumb ? resolveStorageUrl(rawThumb) : undefined,
     mediaUrl
   )
 
@@ -220,7 +226,7 @@ export default function ReelModal({
         if (!open) router.back()
       }}
     >
-      <DialogContent hideCloseButton className="w-full max-w-[420px] p-0 overflow-hidden border-border bg-black sm:rounded-2xl shadow-2xl">
+      <DialogContent hideCloseButton onEscapeKeyDown={deferDialogEscapeToTagComposer} className="w-full max-w-[420px] p-0 overflow-hidden border-border bg-black sm:rounded-2xl shadow-2xl">
         <DialogTitle className="sr-only">Reel {reelId}</DialogTitle>
 
         <div className="relative w-full h-[calc(100dvh-24px)] sm:h-[640px] max-h-[720px] bg-black flex items-center justify-center select-none">
@@ -311,7 +317,7 @@ export default function ReelModal({
             </div>
 
             <p className="text-xs leading-relaxed text-white/90 line-clamp-2">
-              {caption}
+              <TaggedText text={caption} fromInterceptedRoute />
             </p>
 
             <div className="flex items-center gap-2 text-[11px] text-white/80">
@@ -384,6 +390,7 @@ export default function ReelModal({
             <CommentPanel
               key={reelId}
               postId={reelId}
+              fromInterceptedRoute
               postAuthorId={postData?.authorId}
               initialCount={commentsCount}
               onCountChange={setCommentsCount}

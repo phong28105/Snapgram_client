@@ -48,7 +48,7 @@ import { userService } from "@/services/user.service"
 import { mediaService } from "@/services/media.service"
 import { contentService } from "@/services/content.service"
 import { getErrorMessage } from "@/lib/api"
-import { isVideoMedia, safePoster } from "@/lib/media"
+import { isVideoMedia, resolveStorageUrl, safePoster } from "@/lib/media"
 import type { NoteResponse, UserProfileResponse } from "@/types/user.type"
 import type { MediaResponse } from "@/types/media.type"
 import type { CollectionResponse, PostResponse } from "@/types/content.type"
@@ -267,18 +267,23 @@ export default function ProfilePage() {
 
   const username = profile?.username || user?.username || "snapgram_user"
   const displayName = profile?.displayName || user?.displayName || "Người dùng Snapgram"
-  const avatarUrl = profile?.avatarUrl || user?.avatarUrl || "/profile.jpg"
+  const avatarUrl = resolveStorageUrl(profile?.avatarUrl || user?.avatarUrl)
   const bio = profile?.bio || ""
   const website = profile?.website
 
   const realPostGridItems: PostGridItem[] = myPosts.map((p) => {
     const firstMedia = p.mediaItems?.[0]
-    const media = firstMedia?.mediaUrl || p.mediaUrl || ""
+    const rawMedia = firstMedia?.mediaUrl || p.mediaUrl || ""
+    const media = resolveStorageUrl(rawMedia, "/profile.jpg")
     const isVideo =
-      isVideoMedia(media, firstMedia?.mediaType) ||
+      isVideoMedia(rawMedia, firstMedia?.mediaType) ||
       p.contentType === "REEL" ||
       p.contentType === "VIDEO"
-    const poster = safePoster(firstMedia?.thumbnailUrl, media)
+    const rawThumb = firstMedia?.thumbnailUrl
+    const poster = safePoster(
+      rawThumb ? resolveStorageUrl(rawThumb) : undefined,
+      media
+    )
 
     return {
       id: p.id,
@@ -294,12 +299,17 @@ export default function ProfilePage() {
 
   const savedGridItems: PostGridItem[] = savedPosts.map((p) => {
     const firstMedia = p.mediaItems?.[0]
-    const media = firstMedia?.mediaUrl || p.mediaUrl || ""
+    const rawMedia = firstMedia?.mediaUrl || p.mediaUrl || ""
+    const media = resolveStorageUrl(rawMedia, "/profile.jpg")
     const isVideo =
-      isVideoMedia(media, firstMedia?.mediaType) ||
+      isVideoMedia(rawMedia, firstMedia?.mediaType) ||
       p.contentType === "REEL" ||
       p.contentType === "VIDEO"
-    const poster = safePoster(firstMedia?.thumbnailUrl, media)
+    const rawThumb = firstMedia?.thumbnailUrl
+    const poster = safePoster(
+      rawThumb ? resolveStorageUrl(rawThumb) : undefined,
+      media
+    )
 
     return {
       id: p.id,
@@ -496,7 +506,7 @@ export default function ProfilePage() {
               >
                 <div className="p-0.5 rounded-full border border-border group-hover:border-primary/50 transition">
                   <img
-                    src={item.coverMediaUrl || "/profile.jpg"}
+                    src={resolveStorageUrl(item.coverMediaUrl)}
                     alt={item.name}
                     className="w-16 h-16 rounded-full object-cover p-0.5 select-none"
                   />
@@ -674,13 +684,13 @@ export default function ProfilePage() {
                       >
                         {story.mediaType === "VIDEO" ? (
                           <video
-                            src={story.mediaUrl}
+                            src={resolveStorageUrl(story.mediaUrl)}
                             className="w-full h-full object-cover"
                             preload="metadata"
                           />
                         ) : (
                           <img
-                            src={story.mediaUrl}
+                            src={resolveStorageUrl(story.mediaUrl)}
                             alt={story.caption || "Archived story"}
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           />
@@ -1020,14 +1030,14 @@ export default function ProfilePage() {
               <div className="relative w-full aspect-[9/16] bg-black flex items-center justify-center overflow-hidden">
                 {viewingArchivedStory.mediaType === "VIDEO" ? (
                   <video
-                    src={viewingArchivedStory.mediaUrl}
+                    src={resolveStorageUrl(viewingArchivedStory.mediaUrl)}
                     controls
                     autoPlay
                     className="max-h-full max-w-full object-contain"
                   />
                 ) : (
                   <img
-                    src={viewingArchivedStory.mediaUrl}
+                    src={resolveStorageUrl(viewingArchivedStory.mediaUrl)}
                     alt={viewingArchivedStory.caption || "Archived story"}
                     className="max-h-full max-w-full object-contain"
                   />

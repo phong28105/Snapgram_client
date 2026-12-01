@@ -1,6 +1,7 @@
 "use client"
 
 import React, { useState } from "react"
+import { usePathname } from "next/navigation"
 import { MessageCircle, Minus, X } from "lucide-react"
 import { useAuth } from "@/hooks/use-auth"
 import { useChat } from "@/hooks/use-chat"
@@ -14,12 +15,16 @@ import { ChatThread } from "@/components/chat/chat-thread"
  */
 export function DesktopMiniChat() {
   const { isAuthenticated } = useAuth()
+  const pathname = usePathname()
+  if (!isAuthenticated || pathname === "/messages" || pathname?.startsWith("/messages/")) return null
+  return <MiniChatWidget />
+}
+
+function MiniChatWidget() {
   const { unreadTotal } = useChat()
 
   const [isOpen, setIsOpen] = useState(false)
   const [activeId, setActiveId] = useState<string | null>(null)
-
-  if (!isAuthenticated) return null
 
   return (
     <div className="hidden md:block fixed bottom-4 right-6 z-40">

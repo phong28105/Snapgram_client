@@ -1,0 +1,24 @@
+services:
+  frontend:
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+        NEXT_PUBLIC_STORAGE_API_URL: ${NEXT_PUBLIC_STORAGE_API_URL}
+        NEXT_PUBLIC_GIPHY_API_KEY: ${NEXT_PUBLIC_GIPHY_API_KEY}
+        NEXT_PUBLIC_FACEBOOK_APP_ID: ${NEXT_PUBLIC_FACEBOOK_APP_ID}
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY}
+    image: snapgram/frontend:latest
+    container_name: snapgram-app
+    restart: unless-stopped
+    expose:
+      - "3000"
+    environment:
+      INTERNAL_API_URL: ${INTERNAL_API_URL}
+    networks:
+      - infra
+
+networks:
+  infra:
+    external: true
+    name: infra_default

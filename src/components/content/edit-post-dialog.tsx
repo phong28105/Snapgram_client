@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
+import { TagComposer, deferDialogEscapeToTagComposer } from "@/components/content/tag-composer"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Loader2, Trash2 } from "lucide-react"
@@ -87,7 +88,7 @@ export function EditPostDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[440px] rounded-2xl">
+      <DialogContent onEscapeKeyDown={deferDialogEscapeToTagComposer} className="sm:max-w-[440px] rounded-2xl">
         <DialogHeader>
           <DialogTitle className="text-base font-bold">Chỉnh sửa bài viết</DialogTitle>
           <DialogDescription className="text-xs">
@@ -98,9 +99,10 @@ export function EditPostDialog({
         <form onSubmit={handleSave} className="space-y-4">
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold">Chú thích (Caption)</Label>
-            <textarea
+            <TagComposer
+              multiline
               value={caption}
-              onChange={(e) => setCaption(e.target.value)}
+              onValueChange={setCaption}
               maxLength={2200}
               rows={4}
               placeholder="Viết chú thích cho bài viết..."

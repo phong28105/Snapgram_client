@@ -13,6 +13,7 @@ import { usePathname } from "next/navigation"
 import { useAuth } from "@/hooks/use-auth"
 import { useNotifications } from "@/hooks/use-notifications"
 import { useChat } from "@/hooks/use-chat"
+import { resolveStorageUrl } from "@/lib/media"
 
 const Sidebar = () => {
   const pathname = usePathname()
@@ -44,7 +45,7 @@ const Sidebar = () => {
 
               const itemWithAvatar =
                 list.title === "Trang cá nhân" && user?.avatarUrl
-                  ? { ...list, img: user.avatarUrl, active: isActive }
+                  ? { ...list, img: resolveStorageUrl(user.avatarUrl), active: isActive }
                   : { ...list, active: isActive }
 
               if (list.title === "Tạo") {

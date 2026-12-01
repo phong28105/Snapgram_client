@@ -9,6 +9,7 @@ import { useLoginModal } from "@/components/providers/login-modal-provider"
 import { userService } from "@/services/user.service"
 import { feedService } from "@/services/feed.service"
 import { contentService } from "@/services/content.service"
+import { resolveStorageUrl } from "@/lib/media"
 import type { UserProfileResponse } from "@/types/user.type"
 
 const Sideright = () => {
@@ -197,7 +198,7 @@ const Sideright = () => {
               className="flex flex-row items-center gap-x-3 hover:opacity-80 transition min-w-0"
             >
               <img
-                src={user.avatarUrl || "/profile.jpg"}
+                src={resolveStorageUrl(user.avatarUrl)}
                 alt={user.username || "profile"}
                 className="w-[44px] h-[44px] object-cover rounded-full border border-border shrink-0"
               />
@@ -262,7 +263,7 @@ const Sideright = () => {
                     className="flex flex-row items-center gap-x-3 min-w-0 hover:opacity-85 transition"
                   >
                     <img
-                      src={sug.avatarUrl || "/profile.jpg"}
+                      src={resolveStorageUrl(sug.avatarUrl)}
                       alt={sug.username}
                       className="w-[38px] h-[38px] object-cover rounded-full border border-border shrink-0"
                     />

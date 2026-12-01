@@ -6,6 +6,51 @@
  * video). Hai helper dưới đây giúp mọi nơi trong app xử lý thống nhất.
  */
 
+export const STORAGE_BASE_URL = (
+  process.env.NEXT_PUBLIC_STORAGE_API_URL || "http://localhost:9000"
+).replace(/\/+$/, "")
+
+const LOCAL_PUBLIC_ASSETS = new Set([
+  "/profile.jpg",
+  "/auth-image-1.webp",
+  "/auth-image-2.webp",
+  "/snapgram-logo.ico",
+  "/text-logo.png",
+])
+
+/**
+ * Chuẩn hóa URL ảnh/video từ Object Storage.
+ * - Giữ nguyên URL nếu là link tuyệt đối (http://, https://, blob:, data:).
+ * - Giữ nguyên nếu là asset tĩnh trong public/ (ví dụ /profile.jpg, /svg/...).
+ * - Tự động ghép tiền tố NEXT_PUBLIC_STORAGE_API_URL nếu URL là đường dẫn tương đối của Storage.
+ */
+export function resolveStorageUrl(
+  url?: string | null,
+  fallback = "/profile.jpg"
+): string {
+  if (!url || typeof url !== "string" || url.trim() === "") {
+    return fallback
+  }
+  const trimmed = url.trim()
+
+  if (
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("blob:") ||
+    trimmed.startsWith("data:")
+  ) {
+    return trimmed
+  }
+
+  // Nếu là file tĩnh cục bộ trong thư mục public
+  if (LOCAL_PUBLIC_ASSETS.has(trimmed) || trimmed.startsWith("/svg/")) {
+    return trimmed
+  }
+
+  const cleanPath = trimmed.startsWith("/") ? trimmed : `/${trimmed}`
+  return `${STORAGE_BASE_URL}${cleanPath}`
+}
+
 const VIDEO_FILE_PATTERN = /\.(mp4|mov|webm|m4v)(\?.*)?$/i
 
 /** URL có phải là file video (theo phần mở rộng) hay không. */

@@ -26,7 +26,10 @@ export interface ChatContextValue {
   refreshUnread: () => Promise<void>
   /** Hội thoại đang mở — dùng để không tăng unread và không toast trùng. */
   activeConversationId: string | null
-  setActiveConversationId: (id: string | null) => void
+  registerActiveConversation: (id: string) => () => void
+  recalledIds: ReadonlySet<string>
+  noteRecall: (id: string) => void
+  reconnectVersion: number
   /** Sự kiện realtime gần nhất, kèm số thứ tự để consumer phát hiện thay đổi. */
   lastEvent: { seq: number; envelope: ChatWsEnvelope } | null
   /** Ai đang nhập trong từng hội thoại. */
@@ -43,7 +46,10 @@ const DEFAULT_VALUE: ChatContextValue = {
   unreadTotal: 0,
   refreshUnread: noopAsync,
   activeConversationId: null,
-  setActiveConversationId: noop,
+  registerActiveConversation: () => noop,
+  recalledIds: new Set(),
+  noteRecall: noop,
+  reconnectVersion: 0,
   lastEvent: null,
   typingByConversation: {},
   sendTyping: noop,
@@ -101,11 +107,32 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const socketRef = useRef<WebSocket | null>(null)
   const activeConversationRef = useRef<string | null>(null)
   const seqRef = useRef(0)
+  const activeRegistration = useRef<symbol | null>(null)
+  const [recalledIds, setRecalledIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [reconnectVersion, setReconnectVersion] = useState(0)
 
-  const setActiveConversationId = useCallback((id: string | null) => {
+  const registerActiveConversation = useCallback((id: string) => {
+    const owner = Symbol()
+    activeRegistration.current = owner
     activeConversationRef.current = id
     setActiveConversationIdState(id)
+    return () => {
+      if (activeRegistration.current !== owner) return
+      activeRegistration.current = null
+      activeConversationRef.current = null
+      setActiveConversationIdState(null)
+    }
   }, [])
+
+  const noteRecall = useCallback((id: string) => {
+    setRecalledIds((ids) => ids.has(id) ? ids : new Set([...ids, id]))
+  }, [])
+
+  useEffect(() => {
+    setRecalledIds(new Set())
+    setReconnectVersion(0)
+    setLastEvent(null)
+  }, [userId])
 
   const refreshUnread = useCallback(async () => {
     if (!isAuthenticated) {
@@ -147,6 +174,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     let active = true
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null
     let attempt = 0
+    let opened = false
 
     const scheduleReconnect = () => {
       if (!active || reconnectTimer) return
@@ -175,6 +203,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         if (!active) return
         attempt = 0
         setConnected(true)
+        if (opened) setReconnectVersion((version) => version + 1)
+        opened = true
         // Đồng bộ lại sau khi (re)connect để không lỡ tin trong lúc đứt
         void refreshUnread()
       }
@@ -217,6 +247,13 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
               ],
             }
           })
+          return
+        }
+
+        if (envelope.type === "MESSAGE_DELETED") {
+          const id = envelope.data?.messageId
+          if (id) noteRecall(id)
+          void refreshUnread()
           return
         }
 
@@ -264,7 +301,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         }
       }
     }
-  }, [isAuthenticated, userId, user?.username, refreshUnread])
+  }, [isAuthenticated, userId, user?.username, refreshUnread, noteRecall])
 
   // Dọn trạng thái "đang nhập" hết hạn
   useEffect(() => {
@@ -306,7 +343,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       unreadTotal,
       refreshUnread,
       activeConversationId,
-      setActiveConversationId,
+      registerActiveConversation,
+      recalledIds,
+      noteRecall,
+      reconnectVersion,
       lastEvent,
       typingByConversation,
       sendTyping,
@@ -316,7 +356,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       unreadTotal,
       refreshUnread,
       activeConversationId,
-      setActiveConversationId,
+      registerActiveConversation,
+      recalledIds,
+      noteRecall,
+      reconnectVersion,
       lastEvent,
       typingByConversation,
       sendTyping,

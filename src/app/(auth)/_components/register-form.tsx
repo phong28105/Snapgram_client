@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 import Link from "next/link"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
 import FacebookLoginButton from "@/components/auth/facebook-login-button"
+import { TurnstileWidget, type TurnstileWidgetRef } from "@/components/auth/turnstile-widget"
 import { registerSchema, type RegisterInput } from "@/validation/auth.schema"
 import { authService } from "@/services/auth.service"
 import { useAuth } from "@/hooks/use-auth"
@@ -19,6 +20,8 @@ import axios from "axios"
 export default function RegisterForm() {
   const { refreshUser } = useAuth()
   const [showPassword, setShowPassword] = useState(false)
+  const [turnstileToken, setTurnstileToken] = useState<string>("")
+  const turnstileRef = useRef<TurnstileWidgetRef>(null)
 
   const form = useForm<RegisterInput>({
     resolver: zodResolver(registerSchema),
@@ -27,10 +30,16 @@ export default function RegisterForm() {
 
   async function onSubmit(values: RegisterInput) {
     try {
-      await authService.register(values)
+      await authService.register({
+        ...values,
+        "cf-turnstile-response": turnstileToken,
+        turnstileToken,
+      })
       await refreshUser()
       window.location.href = "/"
     } catch (err: unknown) {
+      turnstileRef.current?.reset()
+      setTurnstileToken("")
       const errorMsg =
         (axios.isAxiosError(err) && (err.response?.data?.message || err.response?.data?.error)) ||
         "Đăng ký thất bại. Vui lòng kiểm tra lại thông tin."
@@ -119,9 +128,16 @@ export default function RegisterForm() {
             <p className="text-sm text-destructive text-center -mt-1">{form.formState.errors.root.message}</p>
           )}
 
+          <TurnstileWidget
+            action="signup"
+            onVerify={setTurnstileToken}
+            onExpire={() => setTurnstileToken("")}
+            ref={turnstileRef}
+          />
+
           <Button
             type="submit"
-            disabled={form.formState.isSubmitting}
+            disabled={form.formState.isSubmitting || !turnstileToken}
             className="h-12 w-full rounded-xl font-semibold text-sm text-white bg-gradient-to-r from-purple-500 via-pink-500 to-orange-400 hover:opacity-90 active:opacity-80 transition-opacity"
           >
             {form.formState.isSubmitting ? (

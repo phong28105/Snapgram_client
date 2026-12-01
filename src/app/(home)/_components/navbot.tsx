@@ -7,6 +7,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useAuth } from "@/hooks/use-auth"
 import { useChat } from "@/hooks/use-chat"
+import { resolveStorageUrl } from "@/lib/media"
 
 const Navbot = () => {
   const pathname = usePathname()
@@ -28,7 +29,7 @@ const Navbot = () => {
 
             const itemWithAvatar =
               sidebarList.title === "Trang cá nhân" && user?.avatarUrl
-                ? { ...sidebarList, img: user.avatarUrl, active: isActive }
+                ? { ...sidebarList, img: resolveStorageUrl(user.avatarUrl), active: isActive }
                 : { ...sidebarList, active: isActive }
 
             if (sidebarList.title === "Tạo") {

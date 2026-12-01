@@ -43,10 +43,13 @@ import { toast } from "sonner"
 import type { CollectionResponse, CommentMediaType, ContentVisibility, PostResponse } from "@/types/content.type"
 import { PostMediaCarousel } from "@/components/content/post-media-carousel"
 import { AuthorBadge } from "@/components/content/author-badge"
+import { TagComposer } from "@/components/content/tag-composer"
+import { TaggedText } from "@/components/content/tagged-text"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { MediaPicker, type PickedMedia } from "@/components/ui/media-picker"
 import { UploadProgressCard } from "@/components/ui/upload-progress-card"
 import { useMediaUpload } from "@/hooks/use-media-upload"
+import { resolveStorageUrl } from "@/lib/media"
 import { FeedSkeleton } from "@/components/content/post-skeleton"
 
 interface CommentItem {
@@ -97,16 +100,17 @@ function mapPostResponseToCard(
   currentUserVerifiedUntil?: string
 ): PostProps {
   const isMe = Boolean(currentUserId && p.authorId === currentUserId)
-  const firstMedia = p.mediaItems?.[0]?.mediaUrl || p.mediaUrl || "/profile.jpg"
+  const rawFirstMedia = p.mediaItems?.[0]?.mediaUrl || p.mediaUrl || "/profile.jpg"
+  const firstMedia = resolveStorageUrl(rawFirstMedia)
   const username = isMe
     ? currentUsername || "me"
-    : p.authorUsername || p.authorId || "snapgram_user"
+    : p.authorUsername || (p.authorId ? `user_${p.authorId.slice(0, 8)}` : "snapgram_user")
   const displayName = isMe
     ? currentUsername
     : p.authorDisplayName || p.authorUsername || username
-  const avatar = isMe && currentAvatar
-    ? currentAvatar
-    : p.authorAvatarUrl || "/profile.jpg"
+  const avatar = resolveStorageUrl(
+    isMe && currentAvatar ? currentAvatar : p.authorAvatarUrl || "/profile.jpg"
+  )
 
   return {
     id: p.id,
@@ -119,7 +123,14 @@ function mapPostResponseToCard(
       avatar,
     },
     image: firstMedia,
-    mediaItems: p.mediaItems && p.mediaItems.length > 0 ? p.mediaItems : [{ mediaUrl: firstMedia }],
+    mediaItems:
+      p.mediaItems && p.mediaItems.length > 0
+        ? p.mediaItems.map((m) => ({
+            ...m,
+            mediaUrl: resolveStorageUrl(m.mediaUrl),
+            thumbnailUrl: m.thumbnailUrl ? resolveStorageUrl(m.thumbnailUrl) : undefined,
+          }))
+        : [{ mediaUrl: firstMedia }],
     caption: p.caption || "",
     tags: p.tags,
     visibility: p.visibility,
@@ -560,7 +571,7 @@ function PostCard({
           size={12}
           className="mr-1.5"
         />
-        <span className="text-foreground/90">{post.caption}</span>
+        <span className="text-foreground/90"><TaggedText text={post.caption} /></span>
       </div>
 
       {/* View Comments Link */}
@@ -592,13 +603,13 @@ function PostCard({
                 {c.mediaType === "STICKER" ? (
                   <span className="text-2xl leading-none">{c.text}</span>
                 ) : (
-                  c.text && <span className="text-foreground/90">{c.text}</span>
+                  c.text && <span className="text-foreground/90"><TaggedText text={c.text} /></span>
                 )}
               </div>
               {c.mediaUrl && (
                 <div className="mt-0.5 rounded-lg overflow-hidden max-w-[140px] max-h-[140px] border border-border/50 bg-black/5">
                   <img
-                    src={c.mediaUrl}
+                    src={resolveStorageUrl(c.mediaUrl)}
                     alt="Bình luận ảnh"
                     className="w-full h-full object-cover"
                   />
@@ -623,10 +634,10 @@ function PostCard({
           onPick={handlePickCommentMedia}
           disabled={isUploadingMedia}
         />
-        <input
-          type="text"
+        <TagComposer
           value={commentInput}
-          onChange={(e) => setCommentInput(e.target.value)}
+          onValueChange={setCommentInput}
+          suggestionsEnabled={isAuthenticated}
           placeholder="Thêm bình luận..."
           className="flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none border-none py-1"
         />

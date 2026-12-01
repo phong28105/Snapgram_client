@@ -24,13 +24,14 @@ import { useAuth } from "@/hooks/use-auth"
 import { useLoginModal } from "@/components/providers/login-modal-provider"
 import { paymentService } from "@/services/payment.service"
 import { getErrorMessage } from "@/lib/api"
-import {
-  BLUE_TICK_BENEFITS,
-  BLUE_TICK_PRODUCT,
-  formatBlueTickExpiry,
-  formatVnd,
-} from "@/lib/verified"
-import type { PaymentOrderResponse, PaymentProvider, PaymentStatus } from "@/types/payment.type"
+import { formatPaymentAmount, formatPaymentProvider, isPaypalApprovalUrl } from "@/lib/payment"
+import { BLUE_TICK_BENEFITS, BLUE_TICK_PRODUCT, formatBlueTickExpiry } from "@/lib/verified"
+import type {
+  PaymentOrderResponse,
+  PaymentProvider,
+  PaymentStatus,
+  PaypalOptionsResponse,
+} from "@/types/payment.type"
 
 const PROVIDERS: { id: PaymentProvider; name: string; description: string; badgeClass: string; mark: string }[] = [
   {
@@ -46,6 +47,13 @@ const PROVIDERS: { id: PaymentProvider; name: string; description: string; badge
     description: "Cổng thanh toán VNPAY",
     badgeClass: "bg-blue-600",
     mark: "VN",
+  },
+  {
+    id: "PAYPAL",
+    name: "PayPal",
+    description: "Thanh toán quốc tế bằng USD",
+    badgeClass: "bg-blue-800",
+    mark: "PP",
   },
 ]
 
@@ -96,29 +104,52 @@ export default function VerifiedPage() {
   const { user, isAuthenticated, isLoading } = useAuth()
   const { openLoginModal } = useLoginModal()
 
-  const [provider, setProvider] = useState<PaymentProvider>("MOMO")
+  const [selectedProvider, setSelectedProvider] = useState<PaymentProvider>("MOMO")
   const [isPurchasing, setIsPurchasing] = useState(false)
-  const [orders, setOrders] = useState<PaymentOrderResponse[]>([])
+  const [history, setHistory] = useState<{ userId: string; orders: PaymentOrderResponse[] } | null>(null)
+  const [paypal, setPaypal] = useState<{ userId: string; options: PaypalOptionsResponse } | null>(null)
+
+  const userId = user?.id
+  const orders = history?.userId === userId ? history?.orders ?? [] : []
+  const paypalOptions = paypal?.userId === userId ? paypal?.options : undefined
+  const paypalAvailable =
+    paypalOptions?.enabled === true &&
+    paypalOptions.currency === "USD" &&
+    Number.isSafeInteger(paypalOptions.amount) &&
+    paypalOptions.amount > 0
+  const provider = selectedProvider === "PAYPAL" && !paypalAvailable ? "MOMO" : selectedProvider
+  const isPaypal = provider === "PAYPAL"
+  const price = isPaypal && paypalOptions
+    ? formatPaymentAmount(paypalOptions.amount, paypalOptions.currency)
+    : formatPaymentAmount(BLUE_TICK_PRODUCT.price, BLUE_TICK_PRODUCT.currency)
 
   const isActive = Boolean(user?.verified)
   const expiry = formatBlueTickExpiry(user?.verifiedUntil)
   const hasExpired = !isActive && Boolean(user?.verifiedUntil)
 
   useEffect(() => {
-    if (!isAuthenticated) return
+    if (isLoading || !isAuthenticated || !userId) return
     let cancelled = false
     paymentService
       .listMyOrders(0, 5)
       .then((page) => {
-        if (!cancelled) setOrders(page.content || [])
+        if (!cancelled) setHistory({ userId, orders: page.content || [] })
       })
       .catch(() => {
         // Lịch sử chỉ là thông tin phụ, không chặn luồng mua.
       })
+    paymentService
+      .getPaypalOptions()
+      .then((options) => {
+        if (!cancelled) setPaypal({ userId, options })
+      })
+      .catch(() => {
+        // Không rõ cấu hình Sandbox thì chỉ hiển thị MoMo / VNPAY.
+      })
     return () => {
       cancelled = true
     }
-  }, [isAuthenticated])
+  }, [isAuthenticated, isLoading, userId])
 
   const handlePurchase = async () => {
     if (!isAuthenticated) {
@@ -129,13 +160,17 @@ export default function VerifiedPage() {
 
     setIsPurchasing(true)
     try {
-      const res =
-        provider === "MOMO"
-          ? await paymentService.createMomo()
-          : await paymentService.createVnpay()
+      const res = await {
+        MOMO: paymentService.createMomo,
+        VNPAY: paymentService.createVnpay,
+        PAYPAL: paymentService.createPaypal,
+      }[provider]()
 
       if (!res.paymentUrl) {
         throw new Error("Không nhận được đường dẫn thanh toán từ máy chủ.")
+      }
+      if (isPaypal && !isPaypalApprovalUrl(res.paymentUrl, res.testMode === true)) {
+        throw new Error("Đường dẫn thanh toán PayPal không hợp lệ.")
       }
       window.location.assign(res.paymentUrl)
     } catch (err) {
@@ -249,10 +284,10 @@ export default function VerifiedPage() {
                   Gói Blue Tick
                 </p>
                 <p className="text-3xl font-semibold tracking-tight mt-1">
-                  {formatVnd(BLUE_TICK_PRODUCT.price)}
+                  {price}
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  / {BLUE_TICK_PRODUCT.durationDays} ngày · gia hạn cộng dồn
+                  {`/ ${BLUE_TICK_PRODUCT.durationDays} ngày · gia hạn cộng dồn`}
                 </p>
               </div>
               <IconRosetteDiscountCheckFilled size={38} className="text-sky-500 shrink-0" />
@@ -260,13 +295,14 @@ export default function VerifiedPage() {
 
             <div className="space-y-2">
               <p className="text-xs font-semibold">Chọn phương thức thanh toán</p>
-              {PROVIDERS.map((item) => {
+              {PROVIDERS.filter((item) => item.id !== "PAYPAL" || paypalAvailable).map((item) => {
                 const selected = provider === item.id
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setProvider(item.id)}
+                    onClick={() => setSelectedProvider(item.id)}
+                    disabled={isPurchasing}
                     aria-pressed={selected}
                     className={`w-full flex items-center gap-3 rounded-xl border p-3 text-left transition ${
                       selected
@@ -310,7 +346,13 @@ export default function VerifiedPage() {
                 </>
               ) : (
                 <>
-                  {isActive ? "Gia hạn thêm 30 ngày" : "Mua tích xanh"}
+                  {isPaypal
+                    ? isActive
+                      ? "Gia hạn thêm 30 ngày với PayPal"
+                      : "Mua tích xanh với PayPal"
+                    : isActive
+                      ? "Gia hạn thêm 30 ngày"
+                      : "Mua tích xanh"}
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
@@ -319,7 +361,9 @@ export default function VerifiedPage() {
             <div className="space-y-2 text-[11px] text-muted-foreground">
               <p className="flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                Thanh toán an toàn qua cổng MoMo / VNPAY.
+                {isPaypal
+                  ? "Thanh toán an toàn qua cổng PayPal (USD)."
+                  : "Thanh toán an toàn qua cổng MoMo / VNPAY."}
               </p>
               <p className="flex items-center gap-1.5">
                 <CreditCard className="w-3.5 h-3.5 shrink-0" />
@@ -342,7 +386,8 @@ export default function VerifiedPage() {
                 <div className="min-w-0">
                   <p className="text-xs font-semibold truncate">{order.orderId}</p>
                   <p className="text-[11px] text-muted-foreground mt-0.5">
-                    {formatDateTime(order.createdAt)} · {formatVnd(order.amount)}
+                    {[formatDateTime(order.createdAt), formatPaymentProvider(order.provider, order.testMode),
+                      formatPaymentAmount(order.amount, order.currency)].filter(Boolean).join(" · ")}
                   </p>
                 </div>
                 <span

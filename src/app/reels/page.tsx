@@ -22,8 +22,9 @@ import { useAuth } from "@/hooks/use-auth"
 import { useLoginModal } from "@/components/providers/login-modal-provider"
 import { contentService } from "@/services/content.service"
 import { CommentPanel } from "@/components/content/comment-panel"
+import { TaggedText } from "@/components/content/tagged-text"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
-import { safePoster } from "@/lib/media"
+import { resolveStorageUrl, safePoster } from "@/lib/media"
 import { toast } from "sonner"
 import type { PostResponse } from "@/types/content.type"
 
@@ -59,14 +60,17 @@ function mapPostToReelItem(
   const isMe = Boolean(currentUserId && p.authorId === currentUserId)
   const username = isMe
     ? currentUsername || "me"
-    : p.authorUsername || p.authorId || "snapgram_user"
-  const avatar = isMe && currentAvatar
-    ? currentAvatar
-    : p.authorAvatarUrl || "/profile.jpg"
+    : p.authorUsername || (p.authorId ? `user_${p.authorId.slice(0, 8)}` : "snapgram_user")
+  const avatar = resolveStorageUrl(
+    isMe && currentAvatar ? currentAvatar : p.authorAvatarUrl || "/profile.jpg"
+  )
   const rawMediaUrl = p.mediaItems?.[0]?.mediaUrl || p.mediaUrl || ""
+  const mediaUrl = resolveStorageUrl(rawMediaUrl, "/auth-image-1.webp")
   const rawThumb = p.mediaItems?.[0]?.thumbnailUrl
-  const poster = safePoster(rawThumb, rawMediaUrl)
-  const mediaUrl = rawMediaUrl || "/auth-image-1.webp"
+  const poster = safePoster(
+    rawThumb ? resolveStorageUrl(rawThumb) : undefined,
+    mediaUrl
+  )
 
   return {
     id: p.id,
@@ -663,7 +667,7 @@ export default function ReelsPage() {
 
               {/* Caption */}
               <p className="text-xs leading-relaxed text-white/90 line-clamp-2">
-                {currentReel.caption}
+                <TaggedText text={currentReel.caption} />
               </p>
 
               {/* Audio Label */}

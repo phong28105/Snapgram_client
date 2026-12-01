@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useCallback, useEffect, useRef, useState } from "react"
+import { Suspense, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import {
@@ -19,7 +19,8 @@ import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { useAuth } from "@/hooks/use-auth"
 import { paymentService } from "@/services/payment.service"
 import { getErrorMessage } from "@/lib/api"
-import { formatBlueTickExpiry, formatVnd } from "@/lib/verified"
+import { formatPaymentAmount, formatPaymentProvider } from "@/lib/payment"
+import { formatBlueTickExpiry } from "@/lib/verified"
 import type { PaymentOrderResponse, PaymentStatus } from "@/types/payment.type"
 
 const POLL_INTERVAL_MS = 2000
@@ -74,86 +75,98 @@ function ResultIcon({
   )
 }
 
-function PaymentResultContent() {
-  const searchParams = useSearchParams()
-  const orderId = searchParams.get("orderId")
-  const responseCode = searchParams.get("responseCode")
-  const signatureValid = searchParams.get("signatureValid")
+function PaymentResultContent({
+  searchParams,
+  auth,
+}: {
+  searchParams: ReturnType<typeof useSearchParams>
+  auth: ReturnType<typeof useAuth>
+}) {
+  const orderId = searchParams.get("orderId")?.trim()
+  const isPaypalReturn = searchParams.get("provider") === "PAYPAL"
+  const token = isPaypalReturn ? searchParams.get("token")?.trim() : undefined
+  const isPaypalCancelled = isPaypalReturn && searchParams.get("cancelled") === "1"
+  const responseCode = isPaypalReturn ? null : searchParams.get("responseCode")
+  const signatureValid = isPaypalReturn ? null : searchParams.get("signatureValid")
+  const invalidReturn = isPaypalCancelled
+    ? null
+    : !orderId
+      ? "Không tìm thấy mã đơn hàng trong đường dẫn thanh toán."
+      : isPaypalReturn && !token
+        ? "Không tìm thấy mã xác nhận PayPal. Hãy quay lại trang thanh toán để tạo đơn mới."
+        : null
 
-  const { user, isAuthenticated, isLoading: authLoading, refreshUser } = useAuth()
-
+  const { user, isAuthenticated, isLoading: authLoading, refreshUser } = auth
   const [order, setOrder] = useState<PaymentOrderResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
+  const [isChecking, setIsChecking] = useState(true)
   const [pollExhausted, setPollExhausted] = useState(false)
   const [retryKey, setRetryKey] = useState(0)
 
-  const attemptsRef = useRef(0)
+  const captureRef = useRef<Promise<PaymentOrderResponse> | null>(null)
   const refreshedRef = useRef(false)
 
-  const loadOrder = useCallback(
-    async (id: string) => {
-      try {
-        const data = await paymentService.getOrder(id)
-        setOrder(data)
-        setError(null)
-        if (data.status === "SUCCESS" && !refreshedRef.current) {
-          refreshedRef.current = true
-          await refreshUser()
-        }
-        return data
-      } catch (err) {
-        setError(getErrorMessage(err, "Không thể tải trạng thái đơn hàng."))
-        return null
-      }
-    },
-    [refreshUser]
-  )
-
   useEffect(() => {
-    if (authLoading) return
-    if (!isAuthenticated) {
-      setIsLoading(false)
-      return
-    }
-    if (!orderId) {
-      setIsLoading(false)
-      setError("Không tìm thấy mã đơn hàng trong đường dẫn thanh toán.")
-      return
-    }
+    if (authLoading || !isAuthenticated || !orderId || isPaypalCancelled || invalidReturn) return
 
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    attemptsRef.current = 0
-    setPollExhausted(false)
-    setIsLoading(true)
+    let attempts = 0
 
-    const poll = async () => {
-      const data = await loadOrder(orderId)
-      if (cancelled) return
-      setIsLoading(false)
+    const poll = async (firstCheck: boolean) => {
+      let fallbackError = "Không thể tải trạng thái đơn hàng."
+      try {
+        let data = await paymentService.getOrder(orderId)
+        if (cancelled) return
 
-      if (data?.status === "PENDING") {
-        if (attemptsRef.current < MAX_POLL_ATTEMPTS) {
-          attemptsRef.current += 1
-          timer = setTimeout(poll, POLL_INTERVAL_MS)
-        } else {
-          setPollExhausted(true)
+        if (isPaypalReturn && data.provider !== "PAYPAL") {
+          throw new Error("Đơn hàng này không phải giao dịch PayPal.")
         }
+
+        // Capture also reconciles locally failed or expired PayPal orders.
+        if (firstCheck && isPaypalReturn && token && data.status !== "SUCCESS" && data.status !== "REFUNDED") {
+          fallbackError = "Không thể xác nhận thanh toán PayPal. Vui lòng thử lại."
+          captureRef.current ??= paymentService.capturePaypal(orderId, token).catch((err) => {
+            captureRef.current = null
+            throw err
+          })
+          data = await captureRef.current
+          if (cancelled) return
+        }
+
+        setOrder(data)
+        setError(null)
+        setIsChecking(false)
+        if (data.status === "SUCCESS" && !refreshedRef.current) {
+          refreshedRef.current = true
+          void refreshUser()
+        }
+        if (data.status === "PENDING") {
+          if (attempts < MAX_POLL_ATTEMPTS) {
+            attempts += 1
+            timer = setTimeout(() => void poll(false), POLL_INTERVAL_MS)
+          } else {
+            setPollExhausted(true)
+          }
+        }
+      } catch (err) {
+        if (cancelled) return
+        setError(getErrorMessage(err, fallbackError))
+        setIsChecking(false)
       }
     }
 
-    poll()
+    void poll(true)
 
     return () => {
       cancelled = true
       if (timer) clearTimeout(timer)
     }
-  }, [authLoading, isAuthenticated, loadOrder, orderId, retryKey])
+  }, [authLoading, invalidReturn, isAuthenticated, isPaypalCancelled, isPaypalReturn, orderId, refreshUser, retryKey, token])
 
   // Sau khi đơn SUCCESS, auth-service có thể cần thêm vài giây để cấp Blue Tick qua Kafka.
   useEffect(() => {
-    if (order?.status !== "SUCCESS" || user?.verified) return
+    if (!isAuthenticated || order?.status !== "SUCCESS" || user?.verified) return
     let attempts = 0
     const timer = setInterval(async () => {
       attempts += 1
@@ -161,14 +174,14 @@ function PaymentResultContent() {
       if (attempts >= 3) clearInterval(timer)
     }, 3000)
     return () => clearInterval(timer)
-  }, [order?.status, refreshUser, user?.verified])
+  }, [isAuthenticated, order?.status, refreshUser, user?.verified])
 
   const retry = () => {
-    attemptsRef.current = 0
+    captureRef.current = null
     refreshedRef.current = false
     setPollExhausted(false)
     setError(null)
-    setIsLoading(true)
+    setIsChecking(true)
     setRetryKey((key) => key + 1)
   }
 
@@ -181,9 +194,8 @@ function PaymentResultContent() {
   }
 
   const expiry = formatBlueTickExpiry(user?.verifiedUntil)
-  const redirectPath = orderId
-    ? `/payment/result?orderId=${encodeURIComponent(orderId)}`
-    : "/payment/result"
+  const query = searchParams.toString()
+  const redirectPath = query ? `/payment/result?${query}` : "/payment/result"
   const loginHref = `/login?redirect=${encodeURIComponent(redirectPath)}`
 
   if (!isAuthenticated) {
@@ -205,47 +217,44 @@ function PaymentResultContent() {
   }
 
   const status = order?.status
-  const isSuccess = status === "SUCCESS"
-  const isPending = !order && !error ? true : status === "PENDING"
-  const hasError = Boolean(error)
+  const isLoading = isChecking && !invalidReturn && !isPaypalCancelled
+  const resultError = invalidReturn || error
+  const isSuccess = !isLoading && !resultError && status === "SUCCESS"
+  const isPending = status === "PENDING" && !resultError
+  const checkoutLabel = "Về trang mua tích xanh"
+  const providerName = order && formatPaymentProvider(order.provider, order.testMode)
 
-  const title = isLoading
-    ? "Đang xác nhận thanh toán..."
-    : hasError && !order
-      ? "Không thể xác minh đơn hàng"
-      : isSuccess
-        ? "Thanh toán thành công"
-        : isPending
-          ? pollExhausted
-            ? "Chưa nhận được xác nhận"
-            : "Đang xác nhận thanh toán..."
-          : status === "CANCELLED"
-            ? "Bạn đã hủy thanh toán"
-            : status === "EXPIRED"
-              ? "Đơn thanh toán đã hết hạn"
-              : status === "REFUNDED"
-                ? "Đơn hàng đã được hoàn tiền"
-                : "Thanh toán thất bại"
-
-  const description = isLoading
-    ? "Vui lòng không đóng trang khi hệ thống đang kiểm tra trạng thái đơn."
-    : hasError && !order
-      ? error || "Vui lòng thử lại hoặc kiểm tra lịch sử giao dịch."
-      : isSuccess
-        ? user?.verified
-          ? `Blue Tick đã được kích hoạt${expiry ? `, hiệu lực đến ${expiry}` : ""}.`
-          : "Thanh toán đã được xác nhận. Blue Tick đang được kích hoạt cho tài khoản của bạn..."
-        : isPending
-          ? pollExhausted
-            ? "Cổng thanh toán chưa gửi xác nhận. Bạn có thể thử lại sau ít giây."
-            : "Hệ thống đang chờ xác nhận từ cổng thanh toán. Trang sẽ tự cập nhật."
-          : status === "CANCELLED"
-            ? "Bạn có thể tạo đơn mới nếu vẫn muốn sở hữu Blue Tick."
-            : status === "EXPIRED"
-              ? "Đơn đã quá thời gian thanh toán. Hãy tạo đơn mới."
-              : status === "REFUNDED"
-                ? "Khoản thanh toán đã được hoàn lại."
-                : "Giao dịch không thành công. Bạn có thể thử lại."
+  let title = "Thanh toán thất bại"
+  let description = "Giao dịch không thành công. Bạn có thể thử lại."
+  if (isPaypalCancelled) {
+    title = "Bạn đã hủy thanh toán PayPal"
+    description = "Bạn có thể quay lại trang thanh toán để tạo đơn mới."
+  } else if (isLoading) {
+    title = "Đang xác nhận thanh toán..."
+    description = "Vui lòng không đóng trang khi hệ thống đang kiểm tra trạng thái đơn."
+  } else if (resultError) {
+    title = "Không thể xác minh đơn hàng"
+    description = resultError
+  } else if (isSuccess) {
+    title = "Thanh toán thành công"
+    description = user?.verified
+      ? `Blue Tick đã được kích hoạt${expiry ? `, hiệu lực đến ${expiry}` : ""}.`
+      : "Thanh toán đã được xác nhận. Blue Tick đang được kích hoạt cho tài khoản của bạn..."
+  } else if (isPending) {
+    title = pollExhausted ? "Chưa nhận được xác nhận" : "Đang xác nhận thanh toán..."
+    description = pollExhausted
+      ? "Cổng thanh toán chưa gửi xác nhận. Bạn có thể thử lại sau ít giây."
+      : "Hệ thống đang chờ xác nhận từ cổng thanh toán. Trang sẽ tự cập nhật."
+  } else if (status === "CANCELLED") {
+    title = "Bạn đã hủy thanh toán"
+    description = "Bạn có thể tạo đơn mới nếu muốn thử lại."
+  } else if (status === "EXPIRED") {
+    title = "Đơn thanh toán đã hết hạn"
+    description = "Đơn đã quá thời gian thanh toán. Hãy tạo đơn mới."
+  } else if (status === "REFUNDED") {
+    title = "Đơn hàng đã được hoàn tiền"
+    description = "Khoản thanh toán đã được hoàn lại."
+  }
 
   return (
     <PageFrame title="Kết quả thanh toán">
@@ -256,7 +265,7 @@ function PaymentResultContent() {
           </span>
         ) : (
           <div className="mx-auto w-fit">
-            <ResultIcon status={status} hasError={hasError && !order} />
+            <ResultIcon status={isPaypalCancelled ? "CANCELLED" : status} hasError={Boolean(resultError)} />
           </div>
         )}
 
@@ -296,9 +305,15 @@ function PaymentResultContent() {
                 {order.orderId}
               </span>
             </div>
+            {providerName && (
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-muted-foreground">Phương thức</span>
+                <span className="font-semibold">{providerName}</span>
+              </div>
+            )}
             <div className="flex items-center justify-between gap-3">
               <span className="text-muted-foreground">Số tiền</span>
-              <span className="font-semibold">{formatVnd(order.amount)}</span>
+              <span className="font-semibold">{formatPaymentAmount(order.amount, order.currency)}</span>
             </div>
             <div className="flex items-center justify-between gap-3">
               <span className="text-muted-foreground">Trạng thái</span>
@@ -317,10 +332,6 @@ function PaymentResultContent() {
           </div>
         )}
 
-        {hasError && order && (
-          <p className="text-[11px] text-rose-500">{error}</p>
-        )}
-
         <div className="flex flex-col gap-2 pt-1">
           {isSuccess ? (
             <>
@@ -331,19 +342,21 @@ function PaymentResultContent() {
                 <Link href="/verified">Gia hạn thêm 30 ngày</Link>
               </Button>
             </>
-          ) : isPending && !pollExhausted ? (
+          ) : isLoading || (isPending && !pollExhausted) ? (
             <Button type="button" variant="secondary" disabled className="w-full h-11 rounded-xl gap-2">
               <Loader2 className="h-4 w-4 animate-spin" />
               Đang chờ xác nhận...
             </Button>
           ) : (
             <>
-              <Button type="button" onClick={retry} className="w-full h-11 rounded-xl gap-2">
-                <RefreshCw className="h-4 w-4" />
-                Kiểm tra lại
-              </Button>
+              {!invalidReturn && !isPaypalCancelled && !isSuccess && (
+                <Button type="button" onClick={retry} className="w-full h-11 rounded-xl gap-2">
+                  <RefreshCw className="h-4 w-4" />
+                  Kiểm tra lại
+                </Button>
+              )}
               <Button asChild variant="secondary" className="w-full h-11 rounded-xl">
-                <Link href="/verified">Về trang mua tích xanh</Link>
+                <Link href="/verified">{checkoutLabel}</Link>
               </Button>
             </>
           )}
@@ -387,6 +400,13 @@ function PageFrame({ title, children }: { title: string; children: React.ReactNo
   )
 }
 
+function PaymentResultRoute() {
+  const searchParams = useSearchParams()
+  const auth = useAuth()
+  const resultKey = JSON.stringify([auth.user?.id, searchParams.toString()])
+  return <PaymentResultContent key={resultKey} searchParams={searchParams} auth={auth} />
+}
+
 export default function PaymentResultPage() {
   return (
     <Suspense
@@ -396,7 +416,7 @@ export default function PaymentResultPage() {
         </div>
       }
     >
-      <PaymentResultContent />
+      <PaymentResultRoute />
     </Suspense>
   )
 }

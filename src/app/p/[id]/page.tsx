@@ -32,10 +32,13 @@ import { EditPostDialog } from "@/components/content/edit-post-dialog"
 import { ReportDialog } from "@/components/content/report-dialog"
 import { PostMediaCarousel } from "@/components/content/post-media-carousel"
 import { AuthorBadge } from "@/components/content/author-badge"
+import { TagComposer } from "@/components/content/tag-composer"
+import { TaggedText } from "@/components/content/tagged-text"
 import { VerifiedBadge } from "@/components/ui/verified-badge"
 import { MediaPicker, type PickedMedia } from "@/components/ui/media-picker"
 import { UploadProgressCard } from "@/components/ui/upload-progress-card"
 import { useMediaUpload } from "@/hooks/use-media-upload"
+import { resolveStorageUrl } from "@/lib/media"
 import { toast } from "sonner"
 import type { CommentMediaType, CommentResponse, PostResponse, ReportTargetType } from "@/types/content.type"
 
@@ -70,10 +73,12 @@ function mapCommentDto(
     authorId: c.authorId,
     username: isMe
       ? currentUsername || "me"
-      : c.authorUsername || c.authorId || "snapgram_user",
-    avatar: isMe && currentAvatar
-      ? currentAvatar
-      : c.authorAvatarUrl || "/profile.jpg",
+      : c.authorUsername || (c.authorId ? `user_${c.authorId.slice(0, 8)}` : "snapgram_user"),
+    avatar: resolveStorageUrl(
+      isMe && currentAvatar
+        ? currentAvatar
+        : c.authorAvatarUrl || "/profile.jpg"
+    ),
     text: c.content,
     createdAt: c.createdAt || new Date().toISOString(),
     likeCount: c.likeCount ?? 0,
@@ -82,7 +87,7 @@ function mapCommentDto(
     replyCount: c.replyCount,
     authorVerified: Boolean(c.authorVerified),
     authorVerifiedUntil: c.authorVerifiedUntil,
-    mediaUrl: c.mediaUrl,
+    mediaUrl: c.mediaUrl ? resolveStorageUrl(c.mediaUrl) : undefined,
     mediaType: c.mediaType,
     isReal: true,
   }
@@ -410,11 +415,12 @@ export default function PostPage({
   const authorUsername =
     postData?.authorId && user?.id === postData.authorId
       ? user.username
-      : postData?.authorUsername || postData?.authorId || "snapgram_official"
-  const authorAvatar =
+      : postData?.authorUsername || (postData?.authorId ? `user_${postData.authorId.slice(0, 8)}` : "snapgram_official")
+  const authorAvatar = resolveStorageUrl(
     postData?.authorId && user?.id === postData.authorId && user.avatarUrl
       ? user.avatarUrl
       : postData?.authorAvatarUrl || "/profile.jpg"
+  )
   const authorVerified =
     postData?.authorId && user?.id === postData.authorId
       ? Boolean(user.verified)
@@ -603,7 +609,7 @@ export default function PostPage({
                       size={12}
                       className="mr-1.5"
                     />
-                    <span className="text-foreground/90">{postCaption}</span>
+                    <span className="text-foreground/90"><TaggedText text={postCaption} /></span>
                   </p>
                   <TimeAgo
                     date={postData?.createdAt || "2025-01-01T00:00:00Z"}
@@ -664,7 +670,7 @@ export default function PostPage({
                               <AuthorBadge className="mr-1.5" />
                             )}
                             {comment.mediaType !== "STICKER" && (
-                              <span className="text-foreground/90">{comment.text}</span>
+                              <span className="text-foreground/90"><TaggedText text={comment.text} /></span>
                             )}
                           </p>
                           {comment.mediaType === "STICKER" && comment.text && (
@@ -803,7 +809,7 @@ export default function PostPage({
                                     )}
                                     {reply.mediaType !== "STICKER" && (
                                       <span className="text-foreground/90">
-                                        {reply.text}
+                                        <TaggedText text={reply.text} />
                                       </span>
                                     )}
                                   </p>
@@ -969,9 +975,9 @@ export default function PostPage({
                 onPick={handlePickCommentMedia}
                 disabled={isUploadingMedia}
               />
-              <input
-                ref={commentInputRef}
-                type="text"
+              <TagComposer
+                inputRef={commentInputRef}
+                suggestionsEnabled={isAuthenticated}
                 value={commentInput}
                 onFocus={() => {
                   if (!isAuthenticated) {
@@ -979,7 +985,7 @@ export default function PostPage({
                     openLoginModal()
                   }
                 }}
-                onChange={(e) => setCommentInput(e.target.value)}
+                onValueChange={setCommentInput}
                 placeholder={
                   replyingTo
                     ? `Trả lời @${replyingTo.username}...`

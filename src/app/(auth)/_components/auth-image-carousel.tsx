@@ -38,7 +38,6 @@ export default function AuthImageCarousel() {
             alt={img.alt}
             fill
             className="object-cover"
-            priority={idx === 0}
             sizes="(max-width: 768px) 0vw, 55vw"
           />
         </div>

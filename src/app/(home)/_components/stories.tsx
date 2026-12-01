@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useCallback, useEffect, useRef, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ChevronLeft,
   ChevronRight,
@@ -29,8 +29,10 @@ import { userService } from "@/services/user.service"
 import { mediaService } from "@/services/media.service"
 import { chatService } from "@/services/chat.service"
 import { getErrorMessage } from "@/lib/api"
+import { resolveStorageUrl } from "@/lib/media"
+import { groupStoriesByAuthor } from "@/lib/story-groups"
 import { toast } from "sonner"
-import type { ContentVisibility, StoryViewerResponse } from "@/types/content.type"
+import type { ContentVisibility, StoryResponse, StoryViewerResponse } from "@/types/content.type"
 import type { UserProfileResponse } from "@/types/user.type"
 
 function formatStoryCountdown(expiresAt?: string, createdAt?: string, nowMs = Date.now()): string {
@@ -71,7 +73,6 @@ interface StoryItem {
   mediaId?: string
   mediaType?: string
   caption?: string
-  timeAgo: string
   createdAt?: string
   expiresAt?: string
   viewedByMe?: boolean
@@ -91,7 +92,7 @@ export default function Stories() {
   const [isAtEnd, setIsAtEnd] = useState(false)
 
   // Story Viewer Modal State
-  const [activeStoryIndex, setActiveStoryIndex] = useState<number | null>(null)
+  const [activeStoryId, setActiveStoryId] = useState<string | null>(null)
   const [progress, setProgress] = useState(0)
   const [isPaused, setIsPaused] = useState(false)
   const [replyText, setReplyText] = useState("")
@@ -112,58 +113,81 @@ export default function Stories() {
   const [viewerProfileMap, setViewerProfileMap] = useState<Record<string, UserProfileResponse>>({})
   const [isLoadingViewers, setIsLoadingViewers] = useState(false)
 
+  const storyGroups = useMemo(() => groupStoriesByAuthor(stories), [stories])
+  const myStoryGroup = user?.id
+    ? storyGroups.find((group) => group.latest.authorId === user.id)
+    : undefined
+  const otherStoryGroups = storyGroups.filter((group) => group !== myStoryGroup)
+  const activeGroup = storyGroups.find((group) => group.stories.some((story) => story.id === activeStoryId))
+  const activeStoryIndex = activeGroup?.stories.findIndex((story) => story.id === activeStoryId) ?? -1
+  const activeStory = activeGroup?.stories[activeStoryIndex]
+  const currentStoryId = activeStory?.id
+
   // Live countdown timer ticker for open story
   useEffect(() => {
-    if (activeStoryIndex === null) return
+    if (!currentStoryId) return
     setCurrentTick(Date.now())
     const interval = setInterval(() => {
       setCurrentTick(Date.now())
     }, 1000)
     return () => clearInterval(interval)
-  }, [activeStoryIndex])
-
-  const loadStoryFeed = useCallback(async () => {
-    setIsLoadingStories(true)
-    try {
-      const res = await contentService.getStoryFeed(0, 20)
-      if (res.content && res.content.length > 0) {
-        const mapped: StoryItem[] = res.content.map((s) => ({
-          id: s.id,
-          authorId: s.authorId,
-          username:
-            s.authorId === user?.id
-              ? user?.username || "Tin của bạn"
-              : s.authorUsername || s.authorId || "Người dùng",
-          avatar:
-            s.authorId === user?.id && user?.avatarUrl
-              ? user.avatarUrl
-              : s.authorAvatarUrl || "/profile.jpg",
-          media: s.mediaUrl || "/auth-image-1.webp",
-          mediaId: s.mediaId,
-          mediaType: s.mediaType,
-          caption: s.caption,
-          createdAt: s.createdAt,
-          expiresAt: s.expiresAt,
-          timeAgo: formatStoryCountdown(s.expiresAt, s.createdAt),
-          viewedByMe: s.viewedByMe,
-          isReal: true,
-        }))
-        setStories(mapped)
-      } else {
-        setStories([])
-      }
-    } catch {
-      setStories([])
-    } finally {
-      setIsLoadingStories(false)
-    }
-  }, [user?.id, user?.username, user?.avatarUrl])
+  }, [currentStoryId])
 
   useEffect(() => {
-    if (!authLoading) {
-      loadStoryFeed()
+    if (authLoading) return
+    let cancelled = false
+    setStories([])
+    setActiveStoryId(null)
+    setIsViewersOpen(false)
+    if (!isAuthenticated) {
+      setIsLoadingStories(false)
+      return
     }
-  }, [authLoading, loadStoryFeed])
+    setIsLoadingStories(true)
+
+    async function loadStoryFeed() {
+      const feed: StoryResponse[] = []
+      try {
+        const pageSize = 50
+        const first = await contentService.getStoryFeed(0, pageSize)
+        feed.push(...first.content)
+        for (let page = 1; page < first.totalPages && !cancelled; page++) {
+          const next = await contentService.getStoryFeed(page, pageSize)
+          feed.push(...next.content)
+        }
+      } catch {
+        // Still show any pages that loaded successfully.
+      }
+
+      if (cancelled) return
+      const mapped: StoryItem[] = feed.map((s) => ({
+        id: s.id,
+        authorId: s.authorId,
+        username:
+          s.authorId === user?.id
+            ? user?.username || "Tin của bạn"
+            : s.authorUsername || (s.authorId ? `user_${s.authorId.slice(0, 8)}` : "Người dùng"),
+        avatar: resolveStorageUrl(
+          s.authorId === user?.id && user?.avatarUrl
+            ? user.avatarUrl
+            : s.authorAvatarUrl || "/profile.jpg"
+        ),
+        media: resolveStorageUrl(s.mediaUrl, "/auth-image-1.webp"),
+        mediaId: s.mediaId,
+        mediaType: s.mediaType,
+        caption: s.caption,
+        createdAt: s.createdAt,
+        expiresAt: s.expiresAt,
+        viewedByMe: s.viewedByMe,
+        isReal: true,
+      }))
+      setStories((publishedWhileLoading) => [...publishedWhileLoading, ...mapped])
+      setIsLoadingStories(false)
+    }
+
+    void loadStoryFeed()
+    return () => { cancelled = true }
+  }, [authLoading, isAuthenticated, user?.id, user?.username, user?.avatarUrl])
 
   const handleScroll = (type: "next" | "prev") => {
     if (!containerRef?.current) return
@@ -190,62 +214,49 @@ export default function Stories() {
       container.addEventListener("scroll", checkScrollPosition)
       return () => container.removeEventListener("scroll", checkScrollPosition)
     }
-  }, [])
+  }, [authLoading, isLoadingStories, otherStoryGroups.length])
 
-  // Auto-advance timer for story
-  useEffect(() => {
-    if (activeStoryIndex === null || isPaused || isViewersOpen) return
-
-    const interval = setInterval(() => {
-      setProgress((prev) => {
-        if (prev >= 100) {
-          if (activeStoryIndex < stories.length - 1) {
-            setActiveStoryIndex((curr) => (curr !== null ? curr + 1 : null))
-            return 0
-          } else {
-            setActiveStoryIndex(null)
-            return 0
-          }
-        }
-        return prev + 2
-      })
-    }, 100)
-
-    return () => clearInterval(interval)
-  }, [activeStoryIndex, isPaused, isViewersOpen, stories.length])
-
-  const openStory = (index: number) => {
-    setActiveStoryIndex(index)
+  const openStory = useCallback((id: string) => {
+    setActiveStoryId(id)
     setProgress(0)
     setIsPaused(false)
-    const target = stories[index]
-    if (target?.isReal && isAuthenticated) {
-      contentService.viewStory(target.id).catch(() => {})
-      setStories((prev) =>
-        prev.map((s, idx) => (idx === index ? { ...s, viewedByMe: true } : s))
-      )
-    }
-  }
+    setReplyText("")
+  }, [])
 
-  const closeStory = () => {
-    setActiveStoryIndex(null)
+  const closeStory = useCallback(() => {
+    setActiveStoryId(null)
     setProgress(0)
     setIsViewersOpen(false)
-  }
+  }, [])
 
-  const nextStory = () => {
-    if (activeStoryIndex !== null && activeStoryIndex < stories.length - 1) {
-      openStory(activeStoryIndex + 1)
-    } else {
-      closeStory()
-    }
-  }
+  const nextId = activeGroup?.stories[activeStoryIndex + 1]?.id
+  const nextStory = useCallback(() => {
+    if (nextId) openStory(nextId)
+    else closeStory()
+  }, [nextId, openStory, closeStory])
 
   const prevStory = () => {
-    if (activeStoryIndex !== null && activeStoryIndex > 0) {
-      openStory(activeStoryIndex - 1)
-    }
+    const previous = activeGroup?.stories[activeStoryIndex - 1]
+    if (previous) openStory(previous.id)
   }
+
+  useEffect(() => {
+    if (!currentStoryId || !isAuthenticated) return
+    contentService.viewStory(currentStoryId).catch(() => {})
+    setStories((prev) => prev.map((story) =>
+      story.id === currentStoryId ? { ...story, viewedByMe: true } : story
+    ))
+  }, [currentStoryId, isAuthenticated])
+
+  useEffect(() => {
+    if (!currentStoryId || isPaused || isViewersOpen) return
+    const interval = setInterval(() => setProgress((value) => Math.min(value + 2, 100)), 100)
+    return () => clearInterval(interval)
+  }, [currentStoryId, isPaused, isViewersOpen])
+
+  useEffect(() => {
+    if (currentStoryId && progress === 100 && !isPaused && !isViewersOpen) nextStory()
+  }, [currentStoryId, progress, isPaused, isViewersOpen, nextStory])
 
   const handleOpenCreateStory = () => {
     if (!isAuthenticated) {
@@ -286,14 +297,13 @@ export default function Stories() {
         id: created.id,
         authorId: created.authorId || user?.id,
         username: user?.username || "Tin của bạn",
-        avatar: user?.avatarUrl || "/profile.jpg",
-        media: created.mediaUrl || mediaRes.url || storyPreview,
+        avatar: resolveStorageUrl(user?.avatarUrl),
+        media: resolveStorageUrl(created.mediaUrl || mediaRes.url || storyPreview, "/auth-image-1.webp"),
         mediaId: created.mediaId || mediaRes.id,
         mediaType: created.mediaType,
         caption: created.caption,
         createdAt: created.createdAt || new Date().toISOString(),
         expiresAt: created.expiresAt || new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
-        timeAgo: "Còn 24h",
         viewedByMe: true,
         isReal: true,
       }
@@ -390,8 +400,6 @@ export default function Stories() {
     }
   }
 
-  const activeStory =
-    activeStoryIndex !== null ? stories[activeStoryIndex] : null
   const isMyActiveStory = Boolean(
     activeStory?.isReal &&
       user?.id &&
@@ -426,24 +434,40 @@ export default function Stories() {
         ref={containerRef}
         className="w-full flex items-center gap-4 px-2 py-3 overflow-x-auto scrollbar-none whitespace-nowrap"
       >
-        {/* Add Your Story button */}
-        <li
-          onClick={handleOpenCreateStory}
-          className="shrink-0 flex flex-col items-center gap-1.5 cursor-pointer group select-none"
-        >
-          <div className="relative p-[2px] rounded-full border border-dashed border-border group-hover:border-primary transition">
-            <img
-              src={user?.avatarUrl || "/profile.jpg"}
-              alt="Tin của bạn"
-              className="w-14 h-14 object-cover rounded-full bg-background p-0.5"
-            />
-            <span className="absolute bottom-0 right-0 w-5 h-5 rounded-full bg-primary text-primary-foreground flex items-center justify-center border-2 border-background shadow">
-              <Plus className="w-3 h-3" />
+        <li className="relative shrink-0 select-none">
+          <button
+            type="button"
+            onClick={() => myStoryGroup ? openStory(myStoryGroup.stories[0].id) : handleOpenCreateStory()}
+            className="group flex flex-col items-center gap-1.5 cursor-pointer"
+          >
+            <div className={`relative p-[2px] rounded-full transition ${myStoryGroup
+              ? "bg-gradient-to-tr from-amber-400 via-rose-500 to-fuchsia-600"
+              : "border border-dashed border-border group-hover:border-primary"}`}>
+              <img
+                src={myStoryGroup?.latest.avatar ?? resolveStorageUrl(user?.avatarUrl)}
+                alt=""
+                className="w-14 h-14 object-cover rounded-full bg-background p-0.5"
+              />
+              {!myStoryGroup && (
+                <span className="absolute bottom-0 right-0 w-5 h-5 rounded-full bg-primary text-primary-foreground flex items-center justify-center border-2 border-background shadow">
+                  <Plus className="w-3 h-3" />
+                </span>
+              )}
+            </div>
+            <span className="text-[11px] font-normal tracking-tight truncate max-w-[64px]">
+              Tin của bạn
             </span>
-          </div>
-          <span className="text-[11px] font-normal tracking-tight truncate max-w-[64px]">
-            Tin của bạn
-          </span>
+          </button>
+          {myStoryGroup && (
+            <button
+              type="button"
+              onClick={handleOpenCreateStory}
+              aria-label="Đăng tin mới"
+              className="absolute right-0 top-10 w-5 h-5 rounded-full bg-primary text-primary-foreground flex items-center justify-center border-2 border-background shadow cursor-pointer"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          )}
         </li>
 
         {/* Story Feed Items */}
@@ -458,35 +482,37 @@ export default function Stories() {
             </li>
           ))
         ) : (
-          stories.map((story, index) => (
-            <li
-              key={story.id}
-              onClick={() => openStory(index)}
-              className="shrink-0 flex flex-col items-center gap-1.5 cursor-pointer select-none group"
-            >
-              <div
-                className={`p-[2px] rounded-full transition group-hover:scale-105 duration-200 ${
-                  story.viewedByMe
-                    ? "bg-border"
-                    : "bg-gradient-to-tr from-amber-400 via-rose-500 to-fuchsia-600"
-                }`}
+          otherStoryGroups.map(({ key, latest, stories: authorStories, allViewed }) => (
+            <li key={key} className="shrink-0 select-none">
+              <button
+                type="button"
+                onClick={() => openStory(authorStories[0].id)}
+                className="group flex flex-col items-center gap-1.5 cursor-pointer"
               >
-                <img
-                  src={story.avatar}
-                  alt={story.username}
-                  className="w-14 h-14 object-cover rounded-full bg-background p-0.5"
-                />
-              </div>
-              <span className="text-[11px] font-light tracking-tight truncate max-w-[64px]">
-                {story.username}
-              </span>
+                <div
+                  className={`p-[2px] rounded-full transition group-hover:scale-105 duration-200 ${
+                    allViewed
+                      ? "bg-border"
+                      : "bg-gradient-to-tr from-amber-400 via-rose-500 to-fuchsia-600"
+                  }`}
+                >
+                  <img
+                    src={latest.avatar}
+                    alt=""
+                    className="w-14 h-14 object-cover rounded-full bg-background p-0.5"
+                  />
+                </div>
+                <span className="text-[11px] font-light tracking-tight truncate max-w-[64px]">
+                  {latest.username}
+                </span>
+              </button>
             </li>
           ))
         )}
       </ul>
 
       {/* Story Viewer Dialog */}
-      {activeStory && (
+      {activeGroup && activeStory && (
         <Dialog open onOpenChange={(open) => !open && closeStory()}>
           <DialogContent className="p-0 bg-transparent border-none max-w-sm sm:max-w-md h-[85vh] max-h-[720px] shadow-none flex items-center justify-center">
             <DialogTitle className="sr-only">
@@ -497,6 +523,7 @@ export default function Stories() {
               {/* Media Display */}
               {activeStory.mediaType === "VIDEO" ? (
                 <video
+                  key={activeStory.id}
                   src={activeStory.media}
                   autoPlay
                   playsInline
@@ -515,7 +542,7 @@ export default function Stories() {
               <div className="relative z-10 p-3 bg-gradient-to-b from-black/70 to-transparent space-y-2">
                 {/* Progress Indicators */}
                 <div className="flex items-center gap-1 w-full">
-                  {stories.map((s, idx) => (
+                  {activeGroup.stories.map((s, idx) => (
                     <div
                       key={s.id}
                       className="h-0.5 flex-1 bg-white/30 rounded-full overflow-hidden"
@@ -524,7 +551,7 @@ export default function Stories() {
                         className="h-full bg-white transition-all duration-100 ease-linear"
                         style={{
                           width:
-                            idx < activeStoryIndex!
+                            idx < activeStoryIndex
                               ? "100%"
                               : idx === activeStoryIndex
                               ? `${progress}%`

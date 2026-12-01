@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label"
 import { contentService } from "@/services/content.service"
 import { toast } from "sonner"
 import { Check, Sparkles } from "lucide-react"
+import { resolveStorageUrl } from "@/lib/media"
 import type { StoryResponse, HighlightResponse } from "@/types/content.type"
 
 interface CreateHighlightDialogProps {
@@ -125,7 +126,7 @@ export function CreateHighlightDialog({
                       }`}
                     >
                       <img
-                        src={s.mediaUrl || "/profile.jpg"}
+                        src={resolveStorageUrl(s.mediaUrl)}
                         alt={s.caption || "story"}
                         className="w-full h-full object-cover"
                       />
